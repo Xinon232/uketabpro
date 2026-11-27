@@ -1,0 +1,44 @@
+"""Build a standalone UkeTabPro app with PyInstaller (run it on the OS you are building for).
+
+    pip install pyinstaller
+    python scripts/build_app.py
+
+Output: dist/UkeTabPro/ (a folder with the UkeTabPro executable; zip it to share).
+LilyPond is not bundled (it is a separate GPL program); the app offers to download it on first use.
+"""
+
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def main() -> int:
+    entry = ROOT / "scripts" / "uketabpro_entry.py"
+    sep = ";" if platform.system() == "Windows" else ":"
+    model_dir = ROOT / "src" / "uketabpro" / "vendor" / "basic_pitch"
+    cmd = [
+        sys.executable, "-m", "PyInstaller", str(entry),
+        "--name", "UkeTabPro",
+        "--noconfirm", "--clean",
+        "--paths", str(ROOT / "src"),
+        "--add-data", f"{model_dir}{sep}uketabpro/vendor/basic_pitch",
+        "--collect-all", "imageio_ffmpeg",
+        "--collect-all", "onnxruntime",
+        "--collect-data", "librosa",
+        "--collect-submodules", "librosa",
+        "--collect-submodules", "yt_dlp",
+        "--collect-submodules", "keyring",
+        "--hidden-import", "uketabpro.gui",
+    ]
+    if platform.system() == "Windows":
+        # one executable that opens the window when double-clicked and also works from a terminal
+        cmd += ["--console"]
+    print(" ".join(cmd))
+    return subprocess.call(cmd, cwd=ROOT)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

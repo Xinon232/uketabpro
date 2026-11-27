@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uketabpro"
+version = "0.1.0"
+description = "Turn ukulele videos, audio files and YouTube links into playable tabs with rhythm (PDF, MusicXML, text)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "librosa>=0.10",
+    "soundfile>=0.12",
+    "onnxruntime>=1.16",
+    "imageio-ffmpeg>=0.5",
+    "yt-dlp>=2024.1.1",
+    "platformdirs>=3.0",
+    "anthropic>=1.0",
+    "keyring>=24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+uketabpro = "uketabpro.cli:main"
+
+[project.gui-scripts]
+uketabpro-gui = "uketabpro.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+uketabpro = ["vendor/basic_pitch/*.onnx", "vendor/basic_pitch/LICENSE", "vendor/basic_pitch/NOTICE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

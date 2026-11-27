@@ -1,0 +1,136 @@
+"""Data structures shared by the pipeline stages."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+
+
+def midi_name(p: int) -> str:
+    return f"{NOTE_NAMES[p % 12]}{p // 12 - 1}"
+
+
+def name_to_midi(name: str) -> int:
+    """Parse names like 'C4', 'F#3', 'Bb4', 'Eb5'."""
+    name = name.strip()
+    letter = name[0].upper()
+    rest = name[1:]
+    acc = 0
+    while rest and rest[0] in "#b":
+        acc += 1 if rest[0] == "#" else -1
+        rest = rest[1:]
+    base = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[letter]
+    return (int(rest) + 1) * 12 + base + acc
+
+
+@dataclass
+class Instrument:
+    name: str
+    strings: List[Tuple[str, int]]  # (label, open midi pitch), listed from the highest-numbered string (4) to string 1
+    max_fret: int = 15
+
+    @property
+    def lowest(self) -> int:
+        return min(p for _, p in self.strings)
+
+    @property
+    def highest(self) -> int:
+        return max(p for _, p in self.strings) + self.max_fret
+
+    def string_numbers(self) -> List[int]:
+        # tab convention: string 1 is the top tab line (the last entry of self.strings)
+        return list(range(len(self.strings), 0, -1))
+
+
+INSTRUMENTS: Dict[str, Instrument] = {
+    "ukulele": Instrument("Ukulele (G C E A, high G)", [("G", 67), ("C", 60), ("E", 64), ("A", 69)]),
+    "ukulele-lowg": Instrument("Ukulele (G C E A, low G)", [("G", 55), ("C", 60), ("E", 64), ("A", 69)]),
+    "baritone": Instrument("Baritone ukulele (D G B E)", [("D", 50), ("G", 55), ("B", 59), ("E", 64)]),
+}
+
+
+@dataclass
+class Note:
+    pitch: int
+    string: Optional[int] = None  # index into Instrument.strings
+    fret: Optional[int] = None
+    amp: float = 0.5
+
+
+@dataclass
+class Event:
+    slot: int                     # 16th-note position inside the bar
+    notes: List[Note]
+    tremolo: bool = False
+    strum: Optional[str] = None   # "down" / "up" / None
+    accent: bool = False
+    rest_after: Optional[int] = None  # slot where a rest starts (sound stops) before the next event
+
+    def pitches(self) -> List[int]:
+        return sorted(n.pitch for n in self.notes)
+
+
+@dataclass
+class Bar:
+    index: int
+    start: float                  # seconds
+    end: float
+    events: List[Event] = field(default_factory=list)
+    chords: List[Tuple[int, str]] = field(default_factory=list)  # (slot, label)
+
+
+@dataclass
+class Section:
+    name: str
+    start_bar: int                # index into Score.bars
+    end_bar: int                  # inclusive
+    note: str = ""
+
+
+@dataclass
+class Repeat:
+    start_bar: int
+    length: int                   # bars in the repeated block
+    times: int                    # total plays
+
+
+@dataclass
+class Score:
+    title: str
+    instrument_key: str
+    tempo: float
+    beats_per_bar: int
+    key: str                      # e.g. "D minor"
+    bars: List[Bar]
+    sections: List[Section] = field(default_factory=list)
+    repeats: List[Repeat] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)  # remarks printed on the sheet
+    source: str = ""
+
+    @property
+    def slots_per_bar(self) -> int:
+        return self.beats_per_bar * 4
+
+    @property
+    def instrument(self) -> Instrument:
+        return INSTRUMENTS[self.instrument_key]
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @staticmethod
+    def from_dict(d: dict) -> "Score":
+        bars = []
+        for b in d["bars"]:
+            evs = [Event(slot=e["slot"], notes=[Note(**n) for n in e["notes"]], tremolo=e.get("tremolo", False),
+                         strum=e.get("strum"), accent=e.get("accent", False), rest_after=e.get("rest_after"))
+                   for e in b["events"]]
+            bars.append(Bar(index=b["index"], start=b["start"], end=b["end"], events=evs,
+                            chords=[tuple(c) for c in b.get("chords", [])]))
+        return Score(title=d["title"], instrument_key=d["instrument_key"], tempo=d["tempo"],
+                     beats_per_bar=d["beats_per_bar"], key=d["key"], bars=bars,
+                     sections=[Section(**s) for s in d.get("sections", [])],
+                     repeats=[Repeat(**r) for r in d.get("repeats", [])],
+                     notes=d.get("notes", []), source=d.get("source", ""))
