@@ -1,0 +1,92 @@
+"""Regression tests for bugs found by running real and synthetic recordings."""
+
+import wave
+
+import numpy as np
+import pytest
+
+from uketabpro import analysis as A
+from uketabpro.media import MediaError, decode_audio
+from uketabpro.model import INSTRUMENTS
+
+from .conftest import SR, render
+
+UKE = INSTRUMENTS["ukulele"]
+
+
+def _wav(path, y, sr=SR):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
+    return path
+
+
+# ---------------------------------------------------------------- unreadable / empty input
+def test_silent_file_is_rejected(tmp_path):
+    with pytest.raises(MediaError, match="silent"):
+        decode_audio(_wav(tmp_path / "s.wav", np.zeros(SR * 5)))
+
+
+def test_too_short_file_is_rejected(tmp_path):
+    with pytest.raises(MediaError, match="too short"):
+        decode_audio(_wav(tmp_path / "s.wav", 0.5 * np.sin(np.arange(SR) * 0.05)))
+
+
+def test_garbage_file_is_rejected(tmp_path):
+    p = tmp_path / "x.mp4"
+    p.write_bytes(b"not a media file")
+    with pytest.raises(MediaError, match="can be read"):
+        decode_audio(p)
+
+
+# ---------------------------------------------------------------- tempo / meter
+def test_fast_sixteenths_tempo(tmp_path):
+    # 16th-note arpeggios at 140 BPM used to be tracked as 112 BPM
+    ev = [(k * 0.25, [[60, 67, 64, 69][k % 4]], 0.7 if k % 4 == 0 else 0.45) for k in range(64)]
+    y = render(ev, tempo=140, bars=4)
+    an, bars, extra = A.analyze(y, UKE, beats_per_bar=4, log=lambda m: None)
+    assert abs(an.tempo - 140) / 140 < 0.06
+    # (with perfectly even, accent-free 16ths the bar line can legitimately fall one 16th early, so the
+    # exact bar count is not checked here)
+    assert 4 <= len(bars) <= 5
+    assert not any(e.tremolo for b in bars for e in b.events)  # fast let-ring picking is not tremolo
+
+
+def test_waltz_is_detected_as_three_four():
+    chords = [[60, 64, 67], [57 + 12, 60, 64], [62, 65, 69], [55 + 12, 62, 65]] * 2
+    ev = []
+    for b, ch in enumerate(chords):
+        ev += [(b * 3, [ch[0]]), (b * 3 + 1, ch[1:]), (b * 3 + 2, ch[1:])]
+    y = render(ev, tempo=96, bars=6)
+    an, bars, extra = A.analyze(y, UKE, beats_per_bar=0, log=lambda m: None)
+    assert extra["beats_per_bar"] == 3
+
+
+# ---------------------------------------------------------------- clean-up / techniques / key
+def test_quiet_octave_is_overtone_but_equal_octave_is_kept():
+    n = lambda p, a: A.RawNote(1.0, 1.5, p, a)  # noqa: E731
+    q = {(0, 0): [n(65, 0.7), n(77, 0.4)], (0, 4): [n(60, 0.6), n(72, 0.55)]}
+    out = A.cleanup(q, [x for g in q.values() for x in g], UKE, min_amp=0.2)
+    assert [x.pitch for x in out[(0, 0)]] == [65]                 # F5 at 57% of F4: overtone
+    assert sorted(x.pitch for x in out[(0, 4)]) == [60, 72]       # C4 + C5 (a C chord): real
+
+
+def test_short_busy_passages_are_not_tremolo():
+    grid = [(b * 2.0, b * 2.0 + np.arange(16) * 0.125) for b in range(10)]
+    notes = []
+    for b in list(range(2, 4)) + list(range(5, 10)):              # a 2-bar and a 5-bar busy stretch
+        for k in range(40):
+            notes.append(A.RawNote(b * 2.0 + k * 0.05, b * 2.0 + k * 0.05 + 0.1, 74 if k % 2 else 62, 0.6))
+    flags = A.tremolo_bars(notes, grid)
+    assert not any(flags[2:4]) and all(flags[5:10])
+
+
+def test_key_uses_chords_to_break_ties():
+    chroma = np.zeros((12, 100))
+    for pc in (0, 2, 4, 5, 7, 9):        # notes shared by C major and D minor
+        chroma[pc] = 1.0
+    chroma[10] = 0.4                      # a little Bb (from the Gm chord)
+    chords = [[(0, "Dm")], [(0, "Am")], [(0, "Gm")], [(0, "F")], [(0, "Dm")]]
+    assert A.refine_key(chroma, chords) == ("D", "minor")

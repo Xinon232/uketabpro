@@ -53,41 +53,87 @@ def detect_notes(audio: np.ndarray, inst: Instrument, sensitivity: float = 0.5) 
 
 
 # --------------------------------------------------------------------------- beats
-def beat_grid(audio: np.ndarray, onset_env: np.ndarray, tempo_hint: Optional[float] = None) -> Tuple[np.ndarray, float]:
+def estimate_tempo(notes: List[RawNote], onset_env: np.ndarray, tempo_hint: Optional[float] = None,
+                   chroma: Optional[np.ndarray] = None, beats_per_bar: int = 4) -> float:
+    """Quarter-note tempo from the spacing of note onsets.
+
+    Finds the smallest regular note spacing (the "tatum", usually the 8th or 16th note) in the onset
+    intervals, then picks the quarter-note tempo that is 1, 2 or 4 tatums long and closest to a typical
+    tempo (or to the user's hint). This avoids tempos that do not fit the notes at all.
+    """
+    import librosa
+
+    starts = np.sort([x.start for x in notes])
+    clusters = []
+    for t in starts:
+        if not clusters or t - clusters[-1] > 0.04:
+            clusters.append(t)
+    iois = np.diff(clusters)
+    iois = iois[(iois > 0.06) & (iois < 1.5)]
+    if len(iois) < 8:
+        t = librosa.feature.tempo(onset_envelope=onset_env, sr=SAMPLE_RATE, hop_length=HOP)
+        return float(np.atleast_1d(t)[0]) or 100.0
+    taus = np.geomspace(0.07, 0.8, 400)
+    scores = np.zeros(len(taus))
+    for k, tau in enumerate(taus):
+        r = iois / tau
+        m = np.round(r)
+        ok = (m >= 1) & (m <= 4) & (np.abs(r - m) < 0.08 * m)
+        scores[k] = np.sum(1.0 / m[ok])
+    # take the largest spacing that explains nearly as many intervals as the best one
+    good = np.where(scores >= 0.9 * scores.max())[0]
+    tau = float(taus[good[-1]])
+    # refine with a least-squares fit over every interval that is a whole number of tatums
+    r = iois / tau
+    m = np.round(r)
+    ok = (m >= 1) & (m <= 8) & (np.abs(r - m) < 0.12 * np.maximum(m, 1))
+    if ok.sum() >= 4:
+        tau = float(np.sum(iois[ok]) / np.sum(m[ok]))
+    # k = tatums per quarter note; 3 and 6 mean triplets and 8 means 32nds, both less common than 1/2/4
+    cands = [(60.0 / (tau * k), {3: 0.3, 6: 0.3, 8: 0.2}.get(k, 0.0)) for k in (1, 2, 3, 4, 6, 8)]
+    cands = [(c, pen) for c, pen in cands if 45 <= c <= 200] or [(60.0 / tau, 0.0)]
+    if tempo_hint:
+        return min(cands, key=lambda cp: abs(np.log2(cp[0] / tempo_hint)))[0]
+    # break ties between candidates with the onset-envelope tempo (which may be the 8th-note pulse)
+    lib = float(np.atleast_1d(librosa.feature.tempo(onset_envelope=onset_env, sr=SAMPLE_RATE, hop_length=HOP))[0])
+
+    def cost(cp):
+        c, pen = cp
+        fit = min(abs(np.log2(c / lib)), abs(np.log2(c / (lib / 2)))) if lib > 0 else 0.0
+        return fit + 0.25 * abs(np.log2(c / 95.0)) + pen
+
+    return min(cands, key=cost)[0]
+
+
+def beat_grid(audio: np.ndarray, onset_env: np.ndarray, notes: Optional[List[RawNote]] = None,
+              tempo_hint: Optional[float] = None, chroma: Optional[np.ndarray] = None,
+              beats_per_bar: int = 4) -> Tuple[np.ndarray, float]:
     """Return (eighth-note times, quarter-note tempo)."""
     import librosa
 
-    kwargs = {}
-    if tempo_hint:
-        kwargs["start_bpm"] = tempo_hint * 2 if tempo_hint < 100 else tempo_hint
-    tempo, beats = librosa.beat.beat_track(onset_envelope=onset_env, sr=SAMPLE_RATE, hop_length=HOP,
-                                           units="time", **kwargs)
-    tempo = float(np.atleast_1d(tempo)[0])
-    beats = np.asarray(beats, dtype=float)
+    quarter = estimate_tempo(notes or [], onset_env, tempo_hint, chroma, beats_per_bar)
     duration = len(audio) / SAMPLE_RATE
-    if len(beats) < 4:
-        period = 60.0 / (tempo or 100.0)
-        beats = np.arange(0, duration, period)
-
-    # Decide whether the tracked pulse is the eighth note or the quarter note.
-    if tempo_hint:
-        pulse_is_eighth = abs(tempo - 2 * tempo_hint) < abs(tempo - tempo_hint)
-    else:
-        pulse_is_eighth = tempo >= 135
-    if pulse_is_eighth:
-        eighths = beats
-        quarter_tempo = tempo / 2
-    else:
-        mids = (beats[:-1] + beats[1:]) / 2
-        eighths = np.sort(np.concatenate([beats, mids]))
-        quarter_tempo = tempo
-
-    # extend the grid to cover the whole recording
-    step = float(np.median(np.diff(eighths)))
-    head = np.arange(eighths[0] - step, -step, -step)[::-1]
+    # track the 8th-note pulse with the tempo fixed, so the tracker only has to find the phase
+    _, beats = librosa.beat.beat_track(onset_envelope=onset_env, sr=SAMPLE_RATE, hop_length=HOP,
+                                       bpm=2 * quarter, tightness=100, units="time")
+    eighths = np.asarray(beats, dtype=float)
+    step = 30.0 / quarter
+    if len(eighths) < 4:
+        eighths = np.arange(0, duration, step)
+    # fill gaps where the tracker skipped pulses (long notes, rests)
+    filled = [eighths[0]]
+    for t in eighths[1:]:
+        gap = t - filled[-1]
+        n = int(round(gap / step))
+        if n >= 2:
+            filled += list(filled[-1] + np.arange(1, n) * gap / n)
+        filled.append(t)
+    eighths = np.array(filled)
+    # extend the grid to cover the whole recording, plus one bar's worth before 0 for pickups
+    head = np.arange(eighths[0] - step, -8 * step, -step)[::-1]
     tail = np.arange(eighths[-1] + step, duration + step, step)
-    eighths = np.concatenate([head[head > -step / 2], eighths, tail])
-    return eighths, quarter_tempo
+    eighths = np.concatenate([head, eighths, tail])
+    return eighths, quarter
 
 
 def _segment_mean(mat: np.ndarray, t0: float, t1: float) -> np.ndarray:
@@ -100,7 +146,7 @@ def _segment_mean(mat: np.ndarray, t0: float, t1: float) -> np.ndarray:
 
 
 def find_downbeats(eighths: np.ndarray, chroma: np.ndarray, onset_env: np.ndarray, notes: List[RawNote],
-                   eighths_per_bar: int, flex_penalty: float = 1.5) -> List[int]:
+                   eighths_per_bar: int, flex_penalty: float = 3.0, with_strength: bool = False):
     """Choose bar starts on the eighth grid with dynamic programming.
 
     A bar normally spans `eighths_per_bar` eighths. Bars one eighth longer/shorter are allowed with a
@@ -109,33 +155,38 @@ def find_downbeats(eighths: np.ndarray, chroma: np.ndarray, onset_env: np.ndarra
     n = len(eighths)
     E = eighths_per_bar
     step = float(np.median(np.diff(eighths)))
-    # chord-change novelty around each eighth
+    # chord-change novelty: harmony of the bar before vs. the bar after each eighth
     nov = np.zeros(n)
     for i in range(n):
-        left = _segment_mean(chroma, eighths[i] - 2 * step, eighths[i])
-        right = _segment_mean(chroma, eighths[i], eighths[i] + 2 * step)
+        left = _segment_mean(chroma, eighths[i] - E * step, eighths[i])
+        right = _segment_mean(chroma, eighths[i], eighths[i] + E * step)
         nl, nr = np.linalg.norm(left), np.linalg.norm(right)
         if nl > 0 and nr > 0:
             nov[i] = 1 - float(left @ right) / (nl * nr)
     # onset strength
     frames = np.clip((eighths * SAMPLE_RATE / HOP).astype(int), 0, len(onset_env) - 1)
     ons = onset_env[frames]
-    # number of notes (and bass notes) starting near each eighth
+    # loudness of notes starting near each eighth, and bass notes (lowest note sounding at that moment)
     counts = np.zeros(n)
     bass = np.zeros(n)
-    low = np.percentile([x.pitch for x in notes], 25) if notes else 0
+    starts = np.array([x.start for x in notes]) if notes else np.zeros(0)
     for x in notes:
         i = int(np.argmin(np.abs(eighths - x.start)))
         if abs(eighths[i] - x.start) < step / 2:
             counts[i] += x.amp
-            if x.pitch <= low:
+            near = [y.pitch for y in notes if abs(y.start - x.start) < E * step / 2]
+            if x.pitch <= min(near):
                 bass[i] += x.amp
 
     def norm(v):
         s = np.std(v)
         return (v - np.mean(v)) / s if s > 0 else v * 0
 
-    score = 1.0 * norm(nov) + 0.6 * norm(ons) + 0.8 * norm(counts) + 0.6 * norm(bass)
+    score = 1.0 * norm(nov) + 0.6 * norm(ons) + 0.5 * norm(counts) + 1.0 * norm(bass)
+    # the first note of a piece usually starts a bar (a pickup is the exception)
+    if len(starts):
+        i0 = int(np.argmin(np.abs(eighths - starts.min())))
+        score[i0] += 2.0
 
     best = np.full(n, -np.inf)
     back = np.full(n, -1)
@@ -155,7 +206,16 @@ def find_downbeats(eighths: np.ndarray, chroma: np.ndarray, onset_env: np.ndarra
     while i >= 0:
         path.append(int(i))
         i = int(back[i])
-    return path[::-1]
+    path = path[::-1]
+    # notes before the first bar line form a pickup bar: add bars in front until they are covered
+    if len(starts):
+        while path[0] - E >= 0 and eighths[path[0]] > starts.min() + step / 2:
+            path.insert(0, path[0] - E)
+    if with_strength:
+        # how much the chosen bar lines stand out from the other eighths (used to pick the meter)
+        inner = [k for k in path if starts.size and eighths[k] >= starts.min() - step and eighths[k] <= starts.max()]
+        return path, float(np.mean(score[inner])) if inner else 0.0
+    return path
 
 
 # --------------------------------------------------------------------------- bars
@@ -276,6 +336,8 @@ def _templates(key: Optional[Tuple[str, str]] = None):
             mats.append(v / np.linalg.norm(v))
             base = name if name in ("", "m") else ("m" if name.startswith("m") and name != "maj7" else "")
             pr = 1.0 if name in ("", "m") else 0.9          # plain triads are most common
+            if key and name == "7" and r == (ROOTS.index(key[0]) + 7) % 12:
+                pr = 1.0                                     # the key's V7 (G7 in C) is as common as a triad
             if diatonic and (ROOTS[r], base) not in diatonic:
                 pr *= 0.88                                   # chords outside the key are less likely
             prior.append(pr)
@@ -291,10 +353,17 @@ def label_chords(bar_grid, chroma: np.ndarray, q: Dict[Tuple[int, int], List[Raw
     prev = None
     for b, (t0, times) in enumerate(bar_grid):
         bar_labels = []
-        half = slots // 2
         bar_end = times[-1] + (times[-1] - times[-2]) if len(times) > 1 else t0 + 2
-        mid_t = times[half] if half < len(times) else bar_end
-        for slot, a, z in ((0, times[0], mid_t), (half, mid_t, bar_end)):
+        # bars with an even number of beats can change chord halfway; 3/4 etc. get one chord per bar
+        if (slots // 4) % 2 == 0:
+            half = slots // 2
+            mid_t = times[half] if half < len(times) else bar_end
+            parts = ((0, times[0], mid_t), (half, mid_t, bar_end))
+        else:
+            half = slots
+            parts = ((0, times[0], bar_end),)
+        first_v = None
+        for slot, a, z in parts:
             v = _segment_mean(chroma, a, z)
             nv = np.zeros(12)
             lowest = None
@@ -311,6 +380,12 @@ def label_chords(bar_grid, chroma: np.ndarray, q: Dict[Tuple[int, int], List[Raw
             if lowest is not None:
                 v[lowest % 12] += 0.15  # the bass note is often the root
             v = v / np.linalg.norm(v)
+            if slot and first_v is not None:
+                # notes from the first half (often the bass) are usually still ringing
+                v = v + 0.5 * first_v
+                v = v / np.linalg.norm(v)
+            if not slot:
+                first_v = v
             sims = (T @ v) * prior
             i = int(np.argmax(sims))
             if prev is not None:
@@ -331,21 +406,53 @@ MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 
 MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
 
 
-def detect_key(chroma: np.ndarray, notes: List[RawNote]) -> Tuple[str, str]:
-    """Krumhansl-Schmuckler key estimate. Returns (tonic, 'major'|'minor')."""
-    v = chroma.mean(axis=1)
-    nv = np.zeros(12)
-    for x in notes:
-        nv[x.pitch % 12] += (x.end - x.start) * x.amp
-    if nv.sum() > 0:
-        v = v / v.sum() + nv / nv.sum()
-    best = (-2.0, "C", "major")
+def _key_correlations(v: np.ndarray) -> Dict[Tuple[str, str], float]:
+    out = {}
     for r in range(12):
         for mode, prof in (("major", MAJOR_PROFILE), ("minor", MINOR_PROFILE)):
-            c = float(np.corrcoef(v, np.roll(prof, r))[0, 1])
-            if c > best[0]:
-                best = (c, ROOTS[r], mode)
-    return best[1], best[2]
+            out[(ROOTS[r], mode)] = float(np.corrcoef(v, np.roll(prof, r))[0, 1])
+    return out
+
+
+def detect_key(chroma: np.ndarray, notes: List[RawNote]) -> Tuple[str, str]:
+    """First key estimate (Krumhansl-Schmuckler on the audio chroma). Returns (tonic, 'major'|'minor')."""
+    corr = _key_correlations(chroma.mean(axis=1))
+    return max(corr, key=corr.get)
+
+
+def _diatonic(key: Tuple[str, str]) -> set:
+    t = ROOTS.index(key[0])
+    if key[1] == "minor":
+        degs = [(0, "m"), (3, ""), (5, "m"), (7, "m"), (7, ""), (8, ""), (10, "")]
+    else:
+        degs = [(0, ""), (2, "m"), (4, "m"), (5, ""), (7, ""), (9, "m")]
+    return {(ROOTS[(t + d) % 12], q) for d, q in degs}
+
+
+def _chord_root_quality(label: str) -> Tuple[str, str]:
+    for r in sorted(ROOTS, key=len, reverse=True):
+        if label.startswith(r):
+            kind = label[len(r):]
+            return r, ("m" if kind in ("m", "m7") else "")
+    return label, ""
+
+
+def refine_key(chroma: np.ndarray, chords: List[List[Tuple[int, str]]]) -> Tuple[str, str]:
+    """Key from the audio plus the chords: how many chords fit the key, and whether the piece starts and
+    ends on the key's home chord."""
+    corr = _key_correlations(chroma.mean(axis=1))
+    seq = [_chord_root_quality(lab) for bar in chords for _, lab in bar]
+    if not seq:
+        return max(corr, key=corr.get)
+    best, best_score = None, -1e9
+    for key, c in corr.items():
+        dia = _diatonic(key)
+        fit = sum(1 for ch in seq if ch in dia) / len(seq)
+        home = (key[0], "m" if key[1] == "minor" else "")
+        score = c + 0.6 * fit + 0.15 * (seq[0] == home) + 0.25 * (seq[-1] == home)
+        if score > best_score:
+            best, best_score = key, score
+    return best
 
 
 # --------------------------------------------------------------------------- events
@@ -358,7 +465,23 @@ def make_events(q: Dict[Tuple[int, int], List[RawNote]], n_bars: int, slots: int
     return bars
 
 
-def tremolo_bars(notes: List[RawNote], grid, min_rate: float = 10.0, max_med_dur: float = 0.22) -> List[bool]:
+def _pluck_repeat_fraction(onset_act: np.ndarray, fps: float, times: np.ndarray) -> float:
+    """How often the note plucked at one 16th is plucked again at the next (tremolo repeats a note,
+    an arpeggio cycles through different strings)."""
+    seq = []
+    for t in times:
+        a, z = max(0, int((t - 0.03) * fps)), min(len(onset_act), int((t + 0.05) * fps) + 1)
+        if z <= a:
+            seq.append(None)
+            continue
+        m = onset_act[a:z].max(axis=0)
+        seq.append(int(np.argmax(m)) if m.max() > 0.3 else None)
+    pairs = [(x, y) for x, y in zip(seq, seq[1:]) if x is not None and y is not None]
+    return sum(1 for x, y in pairs if x == y) / len(pairs) if pairs else 0.0
+
+
+def tremolo_bars(notes: List[RawNote], grid, min_rate: float = 6.0, max_med_dur: float = 0.24,
+                 min_run: int = 4, onset_act: Optional[np.ndarray] = None, fps: float = 0.0) -> List[bool]:
     """Find bars played with tremolo: many short, rapidly repeated note onsets."""
     flags = []
     for b, (t0, times) in enumerate(grid):
@@ -368,6 +491,8 @@ def tremolo_bars(notes: List[RawNote], grid, min_rate: float = 10.0, max_med_dur
             flags.append(False)
             continue
         rate = len(sel) / (t1 - t0)
+        sixteenth = float(times[1] - times[0]) if len(times) > 1 else 0.125
+        per_slot = rate * sixteenth  # onsets per 16th note; tremolo re-attacks faster than the grid
         med = float(np.median([x.end - x.start for x in sel]))
         by = {}
         for x in sel:
@@ -376,12 +501,26 @@ def tremolo_bars(notes: List[RawNote], grid, min_rate: float = 10.0, max_med_dur
         for ts in by.values():
             if len(ts) >= 4 and np.median(np.diff(sorted(ts))) <= 0.28:
                 fast += 1
-        flags.append(rate >= min_rate and med <= max_med_dur and fast >= 1)
-    # a lone tremolo bar between normal bars is more likely a busy normal bar
-    out = []
-    for i, f in enumerate(flags):
-        nb = (i > 0 and flags[i - 1]) or (i + 1 < len(flags) and flags[i + 1])
-        out.append(f and nb)
+        flags.append(rate >= min_rate and per_slot >= 1.6 and med <= max_med_dur and fast >= 1)
+    # Tremolo comes in passages. Short runs are usually busy strumming, and treating those as tremolo
+    # would rewrite real notes, so only runs of at least `min_run` bars count.
+    out = [False] * len(flags)
+    i = 0
+    while i < len(flags):
+        if flags[i]:
+            j = i
+            while j + 1 < len(flags) and flags[j + 1]:
+                j += 1
+            is_run = j - i + 1 >= min_run
+            if is_run and onset_act is not None and fps:
+                # a let-ring arpeggio looks busy too, but it never plucks the same note twice in a row
+                rep = np.mean([_pluck_repeat_fraction(onset_act, fps, grid[k][1]) for k in range(i, j + 1)])
+                is_run = rep >= 0.1
+            if is_run:
+                out[i:j + 1] = [True] * (j - i + 1)
+            i = j + 1
+        else:
+            i += 1
     return out
 
 
@@ -490,40 +629,56 @@ def detect_strums_and_accents(bars: List[List[Event]], q_notes, onset_env: np.nd
 
 
 # --------------------------------------------------------------------------- full analysis
-def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 4, tempo_hint: Optional[float] = None,
+def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_hint: Optional[float] = None,
             sensitivity: float = 0.5, log: Callable[[str], None] = print) -> Tuple[Analysis, List[Bar], Dict]:
     import librosa
 
     log("Detecting notes (Basic Pitch model) ...")
     notes, act, fps = detect_notes(audio, inst, sensitivity)
     log(f"  {len(notes)} notes found")
+    if len(notes) < 4:
+        raise ValueError("No playable notes were found in this recording (is it ukulele/guitar music, "
+                         "and is the tuning setting right?). Try a higher note sensitivity.")
     log("Tracking the beat ...")
     onset_env = librosa.onset.onset_strength(y=audio, sr=SAMPLE_RATE, hop_length=HOP)
     chroma = librosa.feature.chroma_cqt(y=audio, sr=SAMPLE_RATE, hop_length=HOP)
-    eighths, tempo = beat_grid(audio, onset_env, tempo_hint)
+    # Time signature: keep the one whose bar lines line up best with bass notes, chord changes and the
+    # first note (when the user did not set it).
+    found = {}
+    for bpb in ((4, 3) if not beats_per_bar else (beats_per_bar,)):
+        e8, tq = beat_grid(audio, onset_env, notes, tempo_hint, chroma, bpb)
+        db, strength = find_downbeats(e8, chroma, onset_env, notes, bpb * 2, with_strength=True)
+        found[bpb] = (strength, e8, tq, db)
+    if not beats_per_bar:
+        beats_per_bar = 3 if found[3][0] > found[4][0] + 0.3 else 4
+        log(f"  time signature {beats_per_bar}/4 (detected)")
+    _, eighths, tempo, downbeats = found[beats_per_bar]
     log(f"  tempo about {tempo:.0f} BPM (quarter note)")
     E = beats_per_bar * 2
-    downbeats = find_downbeats(eighths, chroma, onset_env, notes, E)
     duration = len(audio) / SAMPLE_RATE
     grid = build_bars(eighths, downbeats, E, duration)
     # drop leading empty bars (silence before the music starts)
     first_note = min((x.start for x in notes), default=0.0)
-    while len(grid) > 1 and grid[1][0] <= first_note - 0.05:
+    half_slot = 7.5 / tempo  # half a 16th note, in seconds
+    while len(grid) > 1 and grid[1][0] <= first_note + half_slot:
         grid.pop(0)
-    log(f"  {len(grid)} bars")
 
     q = quantize(notes, grid)
     q = cleanup(q, notes, inst, min_amp=float(np.interp(sensitivity, [0, 1], [0.4, 0.2])))
     slots = E * 2
     key = detect_key(chroma, notes)
     ev_bars = make_events(q, len(grid), slots)
-    trem = tremolo_bars(notes, grid)
+    trem = tremolo_bars(notes, grid, onset_act=act["onset"], fps=fps)
     if any(trem):
         log(f"  tremolo in {sum(trem)} bar(s)")
     for b, is_trem in enumerate(trem):
         if is_trem:
             ev_bars[b] = tremolo_events(b, grid, act["note"], fps, q, inst, slots)
     chords = label_chords(grid, chroma, q, slots, key)
+    key2 = refine_key(chroma, chords)
+    if key2 != key:
+        key = key2
+        chords = label_chords(grid, chroma, q, slots, key)
     detect_rests(ev_bars, q, grid, slots)
 
     bars = []
@@ -533,7 +688,8 @@ def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 4, tempo_h
     # trim trailing empty bars
     while len(bars) > 1 and not bars[-1].events:
         bars.pop()
+    log(f"  {len(bars)} bars")
 
     analysis = Analysis(notes=notes, activations=act, act_fps=fps, chroma=chroma, onset_env=onset_env,
                         eighths=eighths, tempo=tempo, downbeats=downbeats)
-    return analysis, bars, {"grid": grid, "quantized": q, "key": key}
+    return analysis, bars, {"grid": grid, "quantized": q, "key": key, "beats_per_bar": beats_per_bar}

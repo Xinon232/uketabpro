@@ -188,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("input", help="video/audio file or YouTube link")
     t.add_argument("-o", "--output", help="output folder (default: current folder)")
     t.add_argument("--instrument", choices=list(INSTRUMENTS), help="tuning (default: ukulele = GCEA high G)")
-    t.add_argument("--beats", type=int, choices=[2, 3, 4, 6], help="beats per bar (default 4)")
+    t.add_argument("--beats", type=int, choices=[2, 3, 4, 6], help="beats per bar (default: detect 3 or 4)")
     t.add_argument("--tempo", type=float, help="approximate tempo in BPM, if the detected one is off")
     t.add_argument("--sensitivity", type=float, help="0..1, higher keeps quieter notes (default 0.5)")
     t.add_argument("--title", help="title printed on the tab")

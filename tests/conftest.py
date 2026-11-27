@@ -21,14 +21,26 @@ def midi_hz(p: int) -> float:
 
 
 def render(events, tempo=100.0, sr=SR, bars=4, lead=0.5):
-    """events: list of (beat position in quarters, [midi pitches]). Returns float32 audio."""
+    """events: list of (beat position in quarters, [midi pitches]) or (beat, [pitches], loudness).
+
+    Like a real string, a note stops when the same pitch is played again.
+    """
     q = 60.0 / tempo
     total = lead + bars * 4 * q + 1.0
     y = np.zeros(int(total * sr))
-    for k, (beat, pitches) in enumerate(events):
+    starts = {}
+    for beat, pitches, *rest in events:
+        for p in pitches:
+            starts.setdefault(p, []).append(beat)
+    for k, (beat, pitches, *rest) in enumerate(events):
+        amp = rest[0] if rest else 0.5
         start = int((lead + beat * q) * sr)
         for j, p in enumerate(pitches):
-            s = pluck(midi_hz(p), 1.2, sr, seed=k * 7 + j) * 0.5
+            later = [b for b in starts[p] if b > beat]
+            dur = min(1.2, (later[0] - beat) * q) if later else 1.2
+            s = pluck(midi_hz(p), dur, sr, seed=k * 7 + j) * amp
+            fade = min(len(s), int(0.01 * sr))
+            s[len(s) - fade:] *= np.linspace(1, 0, fade)
             end = min(len(y), start + len(s))
             y[start:end] += s[: end - start]
     y /= np.max(np.abs(y)) + 1e-9

@@ -58,7 +58,8 @@ your user config folder. You can also set the `ANTHROPIC_API_KEY` environment va
 uketabpro tab "https://youtu.be/..."            # YouTube link
 uketabpro tab song.mp4 -o tabs/                  # local video or audio (mp4, mkv, mov, mp3, wav, ...)
 uketabpro tab song.mp4 --title "Ohne Dich" --start 12 --end 95
-uketabpro tab song.mp3 --instrument ukulele-lowg --beats 3
+uketabpro tab song.mp3 --instrument ukulele-lowg --beats 3   # force 3/4 (default: detected)
+uketabpro tab song.mp4 --tempo 70                # if the tempo comes out doubled or halved
 uketabpro tab song.mp4 --no-llm                  # force offline mode
 ```
 
@@ -85,14 +86,18 @@ Tunings: `ukulele` (G C E A, high G, default), `ukulele-lowg`, `baritone` (D G B
 1. **Audio**: the file is decoded with FFmpeg; YouTube links are downloaded with yt-dlp (audio only).
 2. **Notes**: Spotify's Basic Pitch model (bundled, runs on CPU with ONNX Runtime) detects every note,
    including several at once.
-3. **Rhythm**: a beat tracker builds an 8th-note grid. Bar lines are placed by dynamic programming over
-   chord changes, accents and bass notes; bars one 8th longer/shorter are allowed (with a penalty), so a
-   beat-tracking slip does not shift every following bar line. Notes are snapped to 16ths.
+3. **Rhythm**: the tempo comes from the spacing of the detected notes (the shortest regular note value),
+   and a beat tracker with that tempo fixed builds an 8th-note grid. Bar lines are placed by dynamic
+   programming over chord changes, accents and bass notes; bars one 8th longer/shorter are allowed (with a
+   penalty), so a beat-tracking slip does not shift every following bar line. 3/4 vs 4/4 is chosen by
+   which bar lines fit the music better. Notes are snapped to 16ths.
 4. **Clean-up**: octave overtones (an upper octave clearly quieter than its fundamental), duplicates and
    quiet ghost notes are removed; at most one note per string.
-5. **Techniques**: tremolo passages (many short, rapidly repeated notes) are rewritten as held melody
-   notes with a *trem.* line; strummed bars get strum arrows; the loudest chord hits get accents.
-6. **Chords and key**: chroma templates with a key-aware preference for chords that fit the song.
+5. **Techniques**: tremolo passages (4+ bars of notes re-picked faster than the 16th grid, with the same
+   note repeating) are rewritten as held melody notes with a *trem.* line; strummed bars get strum arrows;
+   the loudest chord hits get accents.
+6. **Chords and key**: chroma templates with a key-aware preference for chords that fit the song; the key
+   is checked against the chords (do they fit, does the piece start and end on the home chord).
 7. **Fingering**: every way to place each chord/note on the strings is scored (stretch, position,
    open strings) and a Viterbi search picks the sequence that moves the hand least.
 8. **AI review (optional)**: the notes and chords are sent to Claude as JSON. It returns corrected bars,
@@ -107,6 +112,13 @@ Without the AI step, repeat signs are only used for passages that are played nea
 ## Limits
 
 - Best on solo ukulele recordings. Singing, other instruments or heavy effects reduce accuracy.
+- Slow songs with many 16th notes and fast songs with 8th notes can look identical to a computer
+  (for example 67 BPM vs 134 BPM). If the tab has twice or half the expected number of bars, set the
+  tempo (field in the window, or `--tempo`).
+- Chord names come from the notes that sound, so a melody note on top of a chord can produce names like
+  Dsus4 where an arranger would write G. The AI review usually fixes these.
+- Only 3/4 and 4/4 are detected automatically; set other time signatures with `--beats`. Bars that
+  change time signature in the middle of a song (a single 2/4 bar) are not detected.
 - Fingering is chosen for playability, not read from the video; the player may use different positions.
 - Strum direction is inferred from the rhythm (down on the beat, up between), not measured.
 - Expect to touch up the result: the MusicXML file opens in MuseScore for quick edits.
@@ -132,7 +144,9 @@ python scripts/build_app.py        # result: dist/UkeTabPro/
 ```
 
 Run it on the system you are building for (Windows builds on Windows, Linux on Linux). The GitHub
-Actions workflow in `.github/workflows/ci.yml` runs the tests on both systems and uploads both builds.
+Actions workflow in `.github/workflows/ci.yml` runs the tests on both systems on every push. The
+standalone apps (several hundred MB each) are built and uploaded when you start the workflow by hand
+(Actions → CI → Run workflow) or push a version tag such as `v0.2.0`.
 
 ## Credits
 

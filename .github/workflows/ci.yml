@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -27,8 +28,10 @@ jobs:
         run: uketabpro doctor || true
 
   build:
+    # the standalone apps are large (several hundred MB), so they are only built on request
+    # (Actions -> CI -> Run workflow) or for version tags, to stay within the artifact storage quota
     needs: test
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     strategy:
       fail-fast: false
       matrix:
@@ -51,3 +54,4 @@ jobs:
         with:
           name: UkeTabPro-${{ runner.os }}
           path: dist/UkeTabPro
+          retention-days: 7

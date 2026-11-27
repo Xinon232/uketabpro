@@ -96,14 +96,20 @@ def decode_audio(path: Path) -> np.ndarray:
     try:
         proc = subprocess.run(cmd, capture_output=True, check=True)
     except subprocess.CalledProcessError as exc:
-        raise MediaError(f"ffmpeg could not read {path}: {exc.stderr.decode(errors='replace')[-500:]}") from exc
+        err = exc.stderr.decode(errors="replace")
+        if "does not contain any stream" in err or "matches no streams" in err:
+            raise MediaError(f"{path.name} has no sound track.") from exc
+        if "Invalid data" in err or "moov atom not found" in err or "could not find codec" in err.lower():
+            raise MediaError(f"{path.name} is not a video or audio file that can be read (damaged or "
+                             "unsupported format).") from exc
+        raise MediaError(f"ffmpeg could not read {path.name}: {err.strip()[-300:]}") from exc
     audio = np.frombuffer(proc.stdout, dtype=np.float32).copy()
-    if audio.size < SAMPLE_RATE:
-        raise MediaError(f"{path} contains no usable audio.")
+    if audio.size < 2 * SAMPLE_RATE:
+        raise MediaError(f"{path.name} is too short (needs at least 2 seconds of audio).")
     peak = float(np.max(np.abs(audio)))
-    if peak > 0:
-        audio = audio / peak * 0.9
-    return audio
+    if peak < 1e-4:
+        raise MediaError(f"{path.name} is silent.")
+    return audio / peak * 0.9
 
 
 def load(source: str, workdir: Optional[Path] = None, log: Callable[[str], None] = print,

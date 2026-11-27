@@ -68,12 +68,15 @@ class App:
         ttk.Combobox(opts, textvariable=self.inst, values=list(INSTRUMENTS), state="readonly", width=14).grid(
             row=0, column=1, sticky="w", padx=6)
         ttk.Label(opts, text="Beats per bar").grid(row=0, column=2, sticky="e")
-        self.beats = tk.StringVar(value=str(self.settings.beats_per_bar))
-        ttk.Combobox(opts, textvariable=self.beats, values=["2", "3", "4", "6"], state="readonly", width=4).grid(
-            row=0, column=3, sticky="w", padx=6)
+        self.beats = tk.StringVar(value=str(self.settings.beats_per_bar or "auto"))
+        ttk.Combobox(opts, textvariable=self.beats, values=["auto", "2", "3", "4", "6"], state="readonly",
+                     width=5).grid(row=0, column=3, sticky="w", padx=6)
         ttk.Label(opts, text="Title (optional)").grid(row=1, column=0, sticky="w")
         self.title = tk.StringVar()
-        ttk.Entry(opts, textvariable=self.title).grid(row=1, column=1, columnspan=3, sticky="ew", padx=6, pady=3)
+        ttk.Entry(opts, textvariable=self.title).grid(row=1, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Label(opts, text="Tempo BPM (optional)").grid(row=1, column=2, sticky="e")
+        self.tempo = tk.StringVar()
+        ttk.Entry(opts, textvariable=self.tempo, width=6).grid(row=1, column=3, sticky="w", padx=6)
         ttk.Label(opts, text="Note sensitivity").grid(row=2, column=0, sticky="w")
         self.sens = tk.DoubleVar(value=self.settings.sensitivity)
         ttk.Scale(opts, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, columnspan=2, sticky="ew", padx=6)
@@ -204,7 +207,8 @@ class App:
             messagebox.showinfo("UkeTabPro", "Choose a file or paste a YouTube link first.")
             return
         s = self.settings
-        s.instrument, s.beats_per_bar = self.inst.get(), int(self.beats.get())
+        s.instrument = self.inst.get()
+        s.beats_per_bar = 0 if self.beats.get() == "auto" else int(self.beats.get())
         s.sensitivity, s.find_repeats = round(float(self.sens.get()), 2), bool(self.repeats.get())
         s.use_llm, s.model, s.effort = bool(self.use_llm.get()), self.model.get().strip(), self.effort.get()
         s.output_dir = self.out.get().strip()
@@ -223,13 +227,21 @@ class App:
 
         opts = Options(instrument=s.instrument, beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
                        find_repeats=s.find_repeats, use_llm=bool(s.use_llm and key), api_key=key, model=s.model,
-                       effort=s.effort, lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None)
+                       effort=s.effort, lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,
+                       tempo_hint=self._tempo_hint())
         self.go.configure(state="disabled")
         self.open_btn.configure(state="disabled")
         self.progress["value"] = 0
         self.write(f"\n=== {src}\n")
         threading.Thread(target=self.worker, args=(src, Path(s.output_dir or Path.home() / "UkeTabs"), opts),
                          daemon=True).start()
+
+    def _tempo_hint(self):
+        try:
+            v = float(self.tempo.get().replace(",", "."))
+            return v if 30 <= v <= 300 else None
+        except ValueError:
+            return None
 
     def worker(self, src, out, opts):
         from .pipeline import transcribe

@@ -281,7 +281,9 @@ def install_lilypond(log: Callable[[str], None] = print) -> str:
         with tarfile.open(archive) as t:
             t.extractall(target, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(target)
     archive.unlink(missing_ok=True)
-    exe = find_lilypond()
+    hits = [h for h in glob.glob(str(target / "*" / "bin" / "lilypond*"))
+            if h.lower().endswith(("lilypond", "lilypond.exe"))]
+    exe = sorted(hits)[-1] if hits else None
     if not exe:
         raise RuntimeError(f"LilyPond was unpacked to {target} but its executable was not found.")
     log(f"LilyPond installed: {exe}")

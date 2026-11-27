@@ -28,7 +28,7 @@ class Settings:
     model: str = DEFAULT_MODEL
     effort: str = "high"
     instrument: str = "ukulele"
-    beats_per_bar: int = 4
+    beats_per_bar: int = 0      # 0 = detect
     sensitivity: float = 0.5
     find_repeats: bool = True
     output_dir: str = ""

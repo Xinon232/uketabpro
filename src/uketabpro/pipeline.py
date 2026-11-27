@@ -22,7 +22,7 @@ from .structure import find_repeats
 @dataclass
 class Options:
     instrument: str = "ukulele"
-    beats_per_bar: int = 4
+    beats_per_bar: int = 0          # 0 = detect 3/4 or 4/4
     tempo_hint: Optional[float] = None
     sensitivity: float = 0.5
     find_repeats: bool = True
@@ -52,6 +52,17 @@ def _slug(s: str) -> str:
 
 def transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], None] = print,
                progress: Callable[[float], None] = lambda f: None) -> Result:
+    import warnings
+
+    with warnings.catch_warnings():
+        # librosa/numpy warnings about short or quiet passages are not useful to users
+        warnings.simplefilter("ignore", UserWarning)
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return _transcribe(source, out_dir, opts, log, progress)
+
+
+def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], None],
+                progress: Callable[[float], None]) -> Result:
     if opts.instrument not in INSTRUMENTS:
         raise ValueError(f"Unknown instrument '{opts.instrument}'. Choose from: {', '.join(INSTRUMENTS)}")
     inst = INSTRUMENTS[opts.instrument]
@@ -68,7 +79,7 @@ def transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], N
     progress(0.6)
     tonic, mode = extra["key"]
     score = Score(title=opts.title or m.title, instrument_key=opts.instrument, tempo=an.tempo,
-                  beats_per_bar=opts.beats_per_bar, key=f"{tonic} {mode}", bars=bars, source=m.source)
+                  beats_per_bar=extra["beats_per_bar"], key=f"{tonic} {mode}", bars=bars, source=m.source)
     log(f"Key: {score.key}")
 
     if opts.use_llm:
