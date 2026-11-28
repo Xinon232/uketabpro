@@ -43,8 +43,36 @@ def ffmpeg_exe() -> str:
                          "or install ffmpeg and put it on PATH.") from exc
 
 
+def deno_exe() -> Optional[str]:
+    """Deno (JavaScript runtime) that yt-dlp needs to read YouTube pages fully, if available."""
+    import shutil
+    import sys
+
+    name = "deno.exe" if sys.platform.startswith("win") else "deno"
+    if getattr(sys, "frozen", False):  # packaged app: Deno is bundled next to the program's libraries
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "deno_bin" / name
+        if bundled.is_file():
+            return str(bundled)
+    try:
+        import deno  # installed by the yt-dlp[deno] extra
+
+        path = deno.find_deno_bin()
+        if path and Path(path).is_file():
+            return str(path)
+    except Exception:
+        pass
+    return shutil.which("deno")
+
+
 def is_url(s: str) -> bool:
     return bool(URL_RE.match(s.strip()))
+
+
+class _SilentLogger:
+    def debug(self, msg):
+        pass
+
+    info = warning = error = debug
 
 
 def download(url: str, workdir: Path, log: Callable[[str], None] = print,
@@ -55,8 +83,17 @@ def download(url: str, workdir: Path, log: Callable[[str], None] = print,
     except ImportError as exc:  # pragma: no cover
         raise MediaError("yt-dlp is not installed: pip install yt-dlp") from exc
 
+    last = {"pct": -10}
+
     def hook(d):
-        if d.get("status") == "finished":
+        if d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if total:
+                pct = int(100 * d.get("downloaded_bytes", 0) / total)
+                if pct >= last["pct"] + 10:
+                    last["pct"] = pct - pct % 10
+                    log(f"  downloading... {last['pct']}%")
+        elif d.get("status") == "finished":
             log("Download finished, converting...")
 
     opts = {
@@ -65,9 +102,15 @@ def download(url: str, workdir: Path, log: Callable[[str], None] = print,
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
+        "logger": _SilentLogger(),  # errors are reported by us, with a hint
         "progress_hooks": [hook],
         "ffmpeg_location": ffmpeg_exe(),
     }
+    deno = deno_exe()
+    if deno:
+        # YouTube pages need a JavaScript runtime to be read completely
+        opts["js_runtimes"] = {"deno": {"path": deno}}
     if cookies_from_browser:
         # use the browser's YouTube login cookies (helps with "confirm you're not a bot")
         opts["cookiesfrombrowser"] = (cookies_from_browser,)
@@ -78,11 +121,23 @@ def download(url: str, workdir: Path, log: Callable[[str], None] = print,
     except Exception as exc:
         msg = str(exc)
         hint = ""
-        if "Sign in to confirm" in msg or "bot" in msg.lower():
+        low = msg.lower()
+        if "sign in to confirm" in low or "not a bot" in low:
             hint = ("\nYouTube blocked the download (bot check). This is common on servers and VPNs. "
                     "Try --cookies-from-browser firefox (or chrome/edge) while logged in to YouTube in that "
                     "browser, or download the video in your browser and open the file instead.")
-        raise MediaError(f"Could not download {url}: {msg}{hint}") from exc
+        elif any(k in low for k in ("unable to connect", "tunnel connection failed", "getaddrinfo",
+                                     "name or service not known", "timed out", "connection refused",
+                                     "network is unreachable", "failed to resolve")):
+            hint = "\nCould not reach the website. Check the internet connection, VPN or firewall."
+        elif "private video" in low or "video unavailable" in low or "not available" in low:
+            hint = "\nThe video is private, removed or not available in your country."
+        detail = re.sub(r"\s+", " ", msg.replace("ERROR: ", "")).strip()
+        if len(detail) > 220:
+            detail = detail[:220] + "..."
+        if hint:
+            raise MediaError(f"Could not download {url}.{hint}\n(details: {detail})") from exc
+        raise MediaError(f"Could not download {url}: {detail}") from exc
     files = sorted(workdir.glob("download.*"))
     if not files:
         raise MediaError("Download produced no file.")

@@ -131,6 +131,16 @@ def _cmd_doctor(args) -> int:
     check("onnxruntime", lambda: __import__("onnxruntime").__version__)
     check("librosa", lambda: __import__("librosa").__version__)
     check("yt-dlp", lambda: __import__("yt_dlp").version.__version__)
+
+    def js_runtime():
+        from .media import deno_exe
+
+        exe = deno_exe()
+        if not exe:
+            raise RuntimeError("Deno not found - some YouTube links may fail (pip install \"yt-dlp[default,deno]\")")
+        return exe
+
+    check("YouTube support (Deno)", js_runtime)
     check("anthropic", lambda: __import__("anthropic").__version__)
 
     def lily():

@@ -17,6 +17,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main() -> int:
     entry = ROOT / "scripts" / "uketabpro_entry.py"
+    try:  # Deno (installed by yt-dlp[deno]) lets yt-dlp read YouTube pages; bundle it
+        import deno
+
+        deno_bin = deno.find_deno_bin()
+    except Exception:
+        deno_bin = None
     sep = ";" if platform.system() == "Windows" else ":"
     model_dir = ROOT / "src" / "uketabpro" / "vendor" / "basic_pitch"
     cmd = [
@@ -30,9 +36,14 @@ def main() -> int:
         "--collect-data", "librosa",
         "--collect-submodules", "librosa",
         "--collect-submodules", "yt_dlp",
+        "--collect-all", "yt_dlp_ejs",
         "--collect-submodules", "keyring",
         "--hidden-import", "uketabpro.gui",
     ]
+    if deno_bin:
+        cmd += ["--add-binary", f"{deno_bin}{sep}deno_bin"]
+    else:
+        print("WARNING: deno not found - YouTube links may not work in the built app")
     if platform.system() == "Windows":
         # one executable that opens the window when double-clicked and also works from a terminal
         cmd += ["--console"]

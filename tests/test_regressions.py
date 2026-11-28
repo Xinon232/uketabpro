@@ -90,3 +90,29 @@ def test_key_uses_chords_to_break_ties():
     chroma[10] = 0.4                      # a little Bb (from the Gm chord)
     chords = [[(0, "Dm")], [(0, "Am")], [(0, "Gm")], [(0, "F")], [(0, "Dm")]]
     assert A.refine_key(chroma, chords) == ("D", "minor")
+
+
+# ---------------------------------------------------------------- links
+def test_download_from_link_and_404_message(tmp_path, melody):
+    """A media link goes through yt-dlp (same path as YouTube) and produces a tab."""
+    import functools
+    import http.server
+    import threading
+
+    from uketabpro.pipeline import Options, transcribe
+
+    site = tmp_path / "site"
+    site.mkdir()
+    _wav(site / "song.wav", render(melody, tempo=100))
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/song.wav"
+        res = transcribe(url, tmp_path / "out", Options(formats=["json"]), log=lambda m: None)
+        assert res.files["json"].exists() and len(res.score.bars) >= 3
+        with pytest.raises(MediaError, match="Could not download"):
+            transcribe(url.replace("song.wav", "missing.wav"), tmp_path / "out", Options(formats=["json"]),
+                       log=lambda m: None)
+    finally:
+        server.shutdown()
