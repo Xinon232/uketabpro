@@ -32,7 +32,8 @@ uketabpro-gui = "uketabpro.gui:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-uketabpro = ["vendor/basic_pitch/*.onnx", "vendor/basic_pitch/LICENSE", "vendor/basic_pitch/NOTICE"]
+uketabpro = ["vendor/basic_pitch/*.onnx", "vendor/basic_pitch/LICENSE", "vendor/basic_pitch/NOTICE",
+             "assets/*.png", "assets/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -22,6 +22,14 @@ FEATURES = [
      "compares every repetition of a passage to remove stray notes and add missed ones"),
     ("clean_titles", "Tidy video titles", 'turns "Song (Ukulele Cover)" into "Song"'),
 ]
+ASSETS = Path(__file__).resolve().parent / "assets"
+HEADER_BG = "#4a2b14"     # dark wood, matches the icon
+HEADER_FG = "#f6e7c8"     # cream
+HEADER_SUB = "#e0b47a"    # light wood
+ACCENT = "#d3873a"        # wood, the main button
+ACCENT_ACTIVE = "#e8a45c"
+ACCENT_TEXT = "#3a2210"
+
 MEDIA_TYPES = [("Video / audio", "*.mp4 *.mkv *.mov *.webm *.avi *.m4a *.mp3 *.wav *.flac *.ogg *.aac"),
                ("All files", "*.*")]
 
@@ -49,7 +57,10 @@ class App:
         self.msgs: "queue.Queue[tuple]" = queue.Queue()
         self.result = None
         root.title(f"UkeTabPro {__version__}")
-        root.minsize(620, 520)
+        root.minsize(620, 560)
+        self._images = []  # keep references, Tk does not
+        self._set_icon(root)
+        self._header(root)
 
         pad = {"padx": 8, "pady": 4}
         frm = ttk.Frame(root, padding=10)
@@ -100,9 +111,17 @@ class App:
         bar = ttk.Frame(frm)
         bar.grid(row=6, column=0, columnspan=3, sticky="ew", pady=4)
         bar.columnconfigure(0, weight=1)
-        self.progress = ttk.Progressbar(bar, mode="determinate", maximum=1.0)
+        style = ttk.Style(root)
+        try:
+            style.configure("Wood.Horizontal.TProgressbar", background=ACCENT, troughcolor="#efe6d8")
+        except Exception:
+            pass
+        self.progress = ttk.Progressbar(bar, mode="determinate", maximum=1.0, style="Wood.Horizontal.TProgressbar")
         self.progress.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.go = ttk.Button(bar, text="Make tab", command=self.start)
+        self.go = tk.Button(bar, text="Make tab", command=self.start, bg=ACCENT, fg=ACCENT_TEXT,
+                            activebackground=ACCENT_ACTIVE, activeforeground=ACCENT_TEXT,
+                            font=("TkDefaultFont", 10, "bold"), relief="flat", padx=16, pady=4,
+                            cursor="hand2", disabledforeground="#8a6a4a")
         self.go.grid(row=0, column=1)
         self.open_btn = ttk.Button(bar, text="Open result", command=self.open_result, state="disabled")
         self.open_btn.grid(row=0, column=2, padx=(6, 0))
@@ -117,6 +136,39 @@ class App:
         self.log.grid(row=7, column=0, columnspan=3, sticky="nsew")
         frm.rowconfigure(7, weight=1)
         root.after(100, self.poll)
+
+    # ------------------------------------------------------------------ look
+    def _image(self, size: int):
+        p = ASSETS / f"icon-{size}.png"
+        if not p.exists():
+            return None
+        img = self.tk.PhotoImage(file=str(p))
+        self._images.append(img)
+        return img
+
+    def _set_icon(self, root):
+        try:
+            imgs = [i for i in (self._image(s) for s in (16, 32, 48, 64, 128)) if i is not None]
+            if imgs:
+                root.iconphoto(True, *imgs)
+        except Exception:
+            pass
+
+    def _header(self, root):
+        tk = self.tk
+        bar = tk.Frame(root, bg=HEADER_BG)
+        bar.pack(fill="x")
+        logo = self._image(64)
+        if logo is not None:
+            tk.Label(bar, image=logo, bg=HEADER_BG).pack(side="left", padx=(12, 8), pady=8)
+        text = tk.Frame(bar, bg=HEADER_BG)
+        text.pack(side="left", pady=8)
+        tk.Label(text, text="UkeTabPro", bg=HEADER_BG, fg=HEADER_FG,
+                 font=("TkDefaultFont", 20, "bold")).pack(anchor="w")
+        tk.Label(text, text="Ukulele tabs with rhythm from videos, audio files and YouTube links",
+                 bg=HEADER_BG, fg=HEADER_SUB).pack(anchor="w")
+        tk.Label(bar, text=f"v{__version__}", bg=HEADER_BG, fg=HEADER_SUB).pack(side="right", anchor="s",
+                                                                                padx=12, pady=8)
 
     # ------------------------------------------------------------------ ui helpers
     def browse_src(self):
@@ -246,6 +298,13 @@ class App:
 
 
 def main() -> None:
+    if platform.system() == "Windows":
+        try:  # own taskbar entry and icon instead of Python's
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("UkeTabPro.App")
+        except Exception:
+            pass
     try:
         import tkinter as tk
     except ImportError:

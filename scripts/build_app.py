@@ -25,12 +25,15 @@ def main() -> int:
         deno_bin = None
     sep = ";" if platform.system() == "Windows" else ":"
     model_dir = ROOT / "src" / "uketabpro" / "vendor" / "basic_pitch"
+    assets = ROOT / "src" / "uketabpro" / "assets"
     cmd = [
         sys.executable, "-m", "PyInstaller", str(entry),
         "--name", "UkeTabPro",
         "--noconfirm", "--clean",
         "--paths", str(ROOT / "src"),
         "--add-data", f"{model_dir}{sep}uketabpro/vendor/basic_pitch",
+        "--add-data", f"{assets}{sep}uketabpro/assets",
+        "--icon", str(assets / "icon.ico"),
         "--collect-all", "imageio_ffmpeg",
         "--collect-all", "onnxruntime",
         "--collect-data", "librosa",
