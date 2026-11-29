@@ -16,7 +16,7 @@ from .model import INSTRUMENTS, Score
 from .render.lilypond import render_pdf
 from .render.musicxml import write_musicxml
 from .render.text import to_text
-from .structure import find_repeats
+from . import songform
 
 
 @dataclass
@@ -25,11 +25,11 @@ class Options:
     beats_per_bar: int = 0          # 0 = detect 3/4 or 4/4
     tempo_hint: Optional[float] = None
     sensitivity: float = 0.5
+    # automatic clean-up and structure features (see config.Settings)
     find_repeats: bool = True
-    use_llm: bool = False
-    api_key: Optional[str] = None
-    model: str = "claude-opus-5-5"
-    effort: str = "high"
+    label_sections: bool = False   # experimental
+    repeat_voting: bool = True
+    clean_titles: bool = True
     lilypond_path: Optional[str] = None
     formats: List[str] = field(default_factory=lambda: ["pdf", "musicxml", "txt", "json"])
     title: Optional[str] = None
@@ -78,31 +78,34 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
     an, bars, extra = analyze(m.audio, inst, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log)
     progress(0.6)
     tonic, mode = extra["key"]
-    score = Score(title=opts.title or m.title, instrument_key=opts.instrument, tempo=an.tempo,
+    title = opts.title or m.title
+    if opts.clean_titles and not opts.title:
+        title = songform.clean_title(title)
+    score = Score(title=title, instrument_key=opts.instrument, tempo=an.tempo,
                   beats_per_bar=extra["beats_per_bar"], key=f"{tonic} {mode}", bars=bars, source=m.source)
     log(f"Key: {score.key}")
 
-    if opts.use_llm:
-        from .llm import LLMError, apply_suggestions, call_claude
-
-        try:
-            data = call_claude(score, opts.api_key, opts.model, opts.effort, log)
-            stats = apply_suggestions(score, data, an.chroma, log)
-            log(f"LLM review: {stats['accepted']} bar(s) corrected, {stats['rejected']} suggestion(s) rejected "
-                f"by the audio check, {stats['sections']} section(s), {stats['repeats']} repeat(s).")
-        except LLMError as exc:
-            msg = f"LLM step skipped: {exc}"
-            warnings.append(msg)
-            log(msg)
+    form = None
+    if opts.find_repeats or opts.label_sections or opts.repeat_voting:
+        log("Looking for repeated parts ...")
+        form = songform.analyze_form(score, an, extra)
+    if opts.repeat_voting and form is not None:
+        removed, added = songform.vote(score, form, an, extra)
+        if removed or added:
+            log(f"  repeated parts: removed {removed} stray note(s), added {added} missed note(s)")
     progress(0.75)
 
     log("Choosing strings and frets ...")
     assign_frets(score.bars, inst)
     detect_strums_and_accents([b.events for b in score.bars], extra["quantized"], an.onset_env, extra["grid"])
-    if opts.find_repeats and not score.repeats:
-        score.repeats = find_repeats(score.bars)
+    if form is not None and opts.label_sections:
+        score.sections = songform.label_sections(score, form)
+        if score.sections:
+            log("  sections: " + ", ".join(f"{s.name} (bar {s.start_bar + 1})" for s in score.sections))
+    if form is not None and opts.find_repeats:
+        score.repeats = songform.find_repeats(score, form)
         if score.repeats:
-            log(f"Found {len(score.repeats)} repeated passage(s).")
+            log(f"  {len(score.repeats)} passage(s) written with repeat signs")
     progress(0.85)
 
     base = out_dir / _slug(score.title)

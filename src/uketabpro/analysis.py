@@ -335,7 +335,7 @@ def _templates(key: Optional[Tuple[str, str]] = None):
             labels.append(ROOTS[r] + name)
             mats.append(v / np.linalg.norm(v))
             base = name if name in ("", "m") else ("m" if name.startswith("m") and name != "maj7" else "")
-            pr = 1.0 if name in ("", "m") else 0.9          # plain triads are most common
+            pr = 1.0 if name in ("", "m") else (SUS_PRIOR if name == "sus4" else 0.9)  # plain triads are most common
             if key and name == "7" and r == (ROOTS.index(key[0]) + 7) % 12:
                 pr = 1.0                                     # the key's V7 (G7 in C) is as common as a triad
             if diatonic and (ROOTS[r], base) not in diatonic:
@@ -378,7 +378,7 @@ def label_chords(bar_grid, chroma: np.ndarray, q: Dict[Tuple[int, int], List[Raw
             if nv.sum() > 0:
                 v = v + 0.35 * nv / np.linalg.norm(nv)
             if lowest is not None:
-                v[lowest % 12] += 0.15  # the bass note is often the root
+                v[lowest % 12] += BASS_WEIGHT  # the bass note is often the root
             v = v / np.linalg.norm(v)
             if slot and first_v is not None:
                 # notes from the first half (often the bass) are usually still ringing
@@ -400,6 +400,10 @@ def label_chords(bar_grid, chroma: np.ndarray, q: Dict[Tuple[int, int], List[Raw
             prev = lab
         result.append(bar_labels)
     return result
+
+
+BASS_WEIGHT = 0.15  # extra weight for the lowest note (often the root)
+SUS_PRIOR = 0.82  # sus4 chords are rarer than plain triads (tuned on test songs)
 
 
 MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])

@@ -2,7 +2,6 @@
 
     uketabpro                       open the GUI
     uketabpro tab INPUT [options]   video/audio file or YouTube link -> tab files
-    uketabpro key set|show|clear    manage the Anthropic API key for the optional LLM step
     uketabpro setup-lilypond        download LilyPond (needed for PDF output)
     uketabpro doctor                check that everything is installed
 """
@@ -10,12 +9,11 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import sys
 from pathlib import Path
 
 from . import __version__
-from .config import get_api_key, load_settings, mask, save_api_key, save_settings
+from .config import load_settings, save_settings
 from .model import INSTRUMENTS
 
 
@@ -23,25 +21,16 @@ def _cmd_tab(args) -> int:
     from .pipeline import Options, transcribe
 
     s = load_settings()
-    use_llm = s.use_llm if args.llm is None else args.llm
-    key = None
-    if use_llm:
-        key, where = get_api_key()
-        if not key:
-            print("LLM support is on but no API key is set. Run `uketabpro key set`, set ANTHROPIC_API_KEY, "
-                  "or pass --no-llm. Continuing without the LLM step.")
-            use_llm = False
     formats = [f.strip() for f in args.formats.split(",")] if args.formats else ["pdf", "musicxml", "txt", "json"]
     opts = Options(
         instrument=args.instrument or s.instrument,
         beats_per_bar=args.beats or s.beats_per_bar,
         tempo_hint=args.tempo,
         sensitivity=args.sensitivity if args.sensitivity is not None else s.sensitivity,
-        find_repeats=not args.no_repeats and s.find_repeats,
-        use_llm=use_llm,
-        api_key=key,
-        model=args.model or s.model,
-        effort=s.effort,
+        find_repeats=s.find_repeats and not args.no_repeats,
+        label_sections=(s.label_sections or args.sections) and not args.no_sections,
+        repeat_voting=s.repeat_voting and not args.no_voting,
+        clean_titles=s.clean_titles and not args.no_title_cleanup,
         lilypond_path=s.lilypond_path or None,
         formats=formats,
         title=args.title,
@@ -57,40 +46,6 @@ def _cmd_tab(args) -> int:
         return 1
     for w in res.warnings:
         print(f"Warning: {w}")
-    return 0
-
-
-def _cmd_key(args) -> int:
-    if args.action == "set":
-        key = args.value or getpass.getpass("Anthropic API key (input hidden): ")
-        where = save_api_key(key)
-        print(f"Saved to the {where}.")
-        s = load_settings()
-        if not s.use_llm:
-            s.use_llm = True
-            save_settings(s)
-            print("LLM support is now ON (turn off with `uketabpro llm off`).")
-    elif args.action == "show":
-        key, where = get_api_key()
-        print(f"API key: {mask(key)}  (source: {where})")
-    elif args.action == "clear":
-        save_api_key("")
-        print("API key removed.")
-    return 0
-
-
-def _cmd_llm(args) -> int:
-    s = load_settings()
-    if args.state in ("on", "off"):
-        s.use_llm = args.state == "on"
-    if args.model:
-        s.model = args.model
-    if args.effort:
-        s.effort = args.effort
-    save_settings(s)
-    key, where = get_api_key()
-    print(f"LLM support: {'ON' if s.use_llm else 'OFF'}   model: {s.model}   effort: {s.effort}   "
-          f"key: {mask(key)} ({where})")
     return 0
 
 
@@ -141,7 +96,6 @@ def _cmd_doctor(args) -> int:
         return exe
 
     check("YouTube support (Deno)", js_runtime)
-    check("anthropic", lambda: __import__("anthropic").__version__)
 
     def lily():
         from .render.lilypond import find_lilypond
@@ -159,9 +113,6 @@ def _cmd_doctor(args) -> int:
         return "tkinter available"
 
     check("GUI", gui)
-    s = load_settings()
-    key, where = get_api_key()
-    print(f"  LLM support: {'ON' if s.use_llm else 'OFF'}, model {s.model}, key {mask(key)} ({where})")
     return 0 if ok else 1
 
 
@@ -169,10 +120,9 @@ def _cmd_config(args) -> int:
     s = load_settings()
     if args.name is None:
         for k, v in vars(s).items():
-            if k != "api_key_in_file":
-                print(f"{k} = {v}")
+            print(f"{k} = {v}")
         return 0
-    if not hasattr(s, args.name) or args.name == "api_key_in_file":
+    if not hasattr(s, args.name):
         print(f"Unknown setting '{args.name}'", file=sys.stderr)
         return 1
     cur = getattr(s, args.name)
@@ -207,23 +157,15 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--formats", help="comma list of pdf,musicxml,txt,json")
     t.add_argument("--cookies-from-browser", metavar="BROWSER",
                    help="for YouTube bot checks: use your login from firefox, chrome, edge, ...")
-    t.add_argument("--no-repeats", action="store_true", help="write every bar out, no repeat signs")
-    g = t.add_mutually_exclusive_group()
-    g.add_argument("--llm", dest="llm", action="store_true", default=None, help="use the LLM review step")
-    g.add_argument("--no-llm", dest="llm", action="store_false", help="skip the LLM review step")
-    t.add_argument("--model", help="Claude model for the LLM step")
+    f = t.add_argument_group("automatic features (switch off here or in the window)")
+    f.add_argument("--no-repeats", action="store_true", help="write every bar out, no repeat signs")
+    f.add_argument("--sections", action="store_true", help="mark sections A, B, C ... (experimental, off by default)")
+    f.add_argument("--no-sections", action="store_true", help=argparse.SUPPRESS)
+    f.add_argument("--no-voting", action="store_true",
+                   help="do not fix notes by comparing passages that are played several times")
+    f.add_argument("--no-title-cleanup", action="store_true", help="keep the video title as it is")
+    t.add_argument("--no-llm", action="store_true", help=argparse.SUPPRESS)  # old option, AI review removed
     t.set_defaults(func=_cmd_tab)
-
-    k = sub.add_parser("key", help="manage the Anthropic API key")
-    k.add_argument("action", choices=["set", "show", "clear"])
-    k.add_argument("value", nargs="?", help="the key (omit to type it hidden)")
-    k.set_defaults(func=_cmd_key)
-
-    llm = sub.add_parser("llm", help="turn LLM support on/off or pick the model")
-    llm.add_argument("state", nargs="?", choices=["on", "off", "status"], default="status")
-    llm.add_argument("--model")
-    llm.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
-    llm.set_defaults(func=_cmd_llm)
 
     sl = sub.add_parser("setup-lilypond", help="download LilyPond for PDF output")
     sl.add_argument("--force", action="store_true")

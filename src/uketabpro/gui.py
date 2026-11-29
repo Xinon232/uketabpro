@@ -11,11 +11,17 @@ import traceback
 from pathlib import Path
 
 from . import __version__
-from .config import DEFAULT_MODEL, get_api_key, load_settings, mask, save_api_key, save_settings
+from .config import load_settings, save_settings
 from .model import INSTRUMENTS
 
-MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
-EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+# (settings field, label, tooltip-style explanation shown next to it)
+FEATURES = [
+    ("find_repeats", "Use repeat signs", "passages played several times in a row are written once"),
+    ("label_sections", "Mark sections (experimental)", "A, B, C ... with playing hints; not always reliable"),
+    ("repeat_voting", "Fix notes using repeated parts",
+     "compares every repetition of a passage to remove stray notes and add missed ones"),
+    ("clean_titles", "Tidy video titles", 'turns "Song (Ukulele Cover)" into "Song"'),
+]
 MEDIA_TYPES = [("Video / audio", "*.mp4 *.mkv *.mov *.webm *.avi *.m4a *.mp3 *.wav *.flac *.ogg *.aac"),
                ("All files", "*.*")]
 
@@ -79,36 +85,17 @@ class App:
         ttk.Entry(opts, textvariable=self.tempo, width=6).grid(row=1, column=3, sticky="w", padx=6)
         ttk.Label(opts, text="Note sensitivity").grid(row=2, column=0, sticky="w")
         self.sens = tk.DoubleVar(value=self.settings.sensitivity)
-        ttk.Scale(opts, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, columnspan=2, sticky="ew", padx=6)
-        self.repeats = tk.BooleanVar(value=self.settings.find_repeats)
-        ttk.Checkbutton(opts, text="Use repeat signs", variable=self.repeats).grid(row=2, column=3, sticky="w")
+        ttk.Scale(opts, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, columnspan=3, sticky="ew", padx=6)
 
-        llm = ttk.LabelFrame(frm, text="AI review (optional, uses your Anthropic API key)", padding=8)
-        llm.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
-        llm.columnconfigure(1, weight=1)
-        self.use_llm = tk.BooleanVar(value=self.settings.use_llm)
-        ttk.Checkbutton(llm, text="Turn on AI review (cleans up notes, names sections, finds repeats)",
-                        variable=self.use_llm, command=self.toggle_llm).grid(row=0, column=0, columnspan=3, sticky="w")
-        ttk.Label(llm, text="API key").grid(row=1, column=0, sticky="w")
-        self.key = tk.StringVar()
-        self.key_entry = ttk.Entry(llm, textvariable=self.key, show="•")
-        self.key_entry.grid(row=1, column=1, sticky="ew", padx=6, pady=3)
-        self.key_btn = ttk.Button(llm, text="Save key", command=self.save_key)
-        self.key_btn.grid(row=1, column=2)
-        self.key_status = ttk.Label(llm, text="")
-        self.key_status.grid(row=2, column=1, columnspan=2, sticky="w", padx=6)
-        ttk.Label(llm, text="Model").grid(row=3, column=0, sticky="w")
-        row = ttk.Frame(llm)
-        row.grid(row=3, column=1, columnspan=2, sticky="w", padx=6)
-        self.model = tk.StringVar(value=self.settings.model or DEFAULT_MODEL)
-        self.model_box = ttk.Combobox(row, textvariable=self.model, values=MODELS, width=22)
-        self.model_box.pack(side="left")
-        ttk.Label(row, text="Effort").pack(side="left", padx=(12, 4))
-        self.effort = tk.StringVar(value=self.settings.effort)
-        self.effort_box = ttk.Combobox(row, textvariable=self.effort, values=EFFORTS, state="readonly", width=8)
-        self.effort_box.pack(side="left")
-        self.refresh_key_status()
-        self.toggle_llm()
+        auto = ttk.LabelFrame(frm, text="Automatic clean-up (the preset is recommended)", padding=8)
+        auto.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
+        auto.columnconfigure(1, weight=1)
+        self.features = {}
+        for i, (name, label, hint) in enumerate(FEATURES):
+            var = tk.BooleanVar(value=bool(getattr(self.settings, name)))
+            self.features[name] = var
+            ttk.Checkbutton(auto, text=label, variable=var).grid(row=i, column=0, sticky="w")
+            ttk.Label(auto, text=hint, foreground="#666").grid(row=i, column=1, sticky="w", padx=(10, 0))
 
         bar = ttk.Frame(frm)
         bar.grid(row=6, column=0, columnspan=3, sticky="ew", pady=4)
@@ -145,31 +132,6 @@ class App:
         p = filedialog.askdirectory(title="Where should the tabs go?")
         if p:
             self.out.set(p)
-
-    def toggle_llm(self):
-        state = "normal" if self.use_llm.get() else "disabled"
-        for w in (self.key_entry, self.key_btn, self.model_box):
-            w.configure(state=state)
-        self.effort_box.configure(state="readonly" if self.use_llm.get() else "disabled")
-
-    def refresh_key_status(self):
-        key, where = get_api_key()
-        if key:
-            self.key_status.configure(text=f"Key in use: {mask(key)} ({where})")
-        else:
-            self.key_status.configure(text="No key saved. Get one at console.anthropic.com (API keys).")
-
-    def save_key(self):
-        from tkinter import messagebox
-
-        k = self.key.get().strip()
-        if not k:
-            messagebox.showinfo("API key", "Paste your Anthropic API key into the field first.")
-            return
-        where = save_api_key(k)
-        self.key.set("")
-        self.refresh_key_status()
-        self.write(f"API key saved to the {where}.\n")
 
     def get_lilypond(self):
         from tkinter import messagebox
@@ -209,25 +171,17 @@ class App:
         s = self.settings
         s.instrument = self.inst.get()
         s.beats_per_bar = 0 if self.beats.get() == "auto" else int(self.beats.get())
-        s.sensitivity, s.find_repeats = round(float(self.sens.get()), 2), bool(self.repeats.get())
-        s.use_llm, s.model, s.effort = bool(self.use_llm.get()), self.model.get().strip(), self.effort.get()
+        s.sensitivity = round(float(self.sens.get()), 2)
+        for name, var in self.features.items():
+            setattr(s, name, bool(var.get()))
         s.output_dir = self.out.get().strip()
         save_settings(s)
-        key = None
-        if s.use_llm:
-            pending = self.key.get().strip()
-            if pending:
-                self.save_key()
-            key, _ = get_api_key()
-            if not key:
-                if not messagebox.askyesno("UkeTabPro", "AI review is on but no API key is saved.\n"
-                                                         "Continue without AI review?"):
-                    return
         from .pipeline import Options
 
         opts = Options(instrument=s.instrument, beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
-                       find_repeats=s.find_repeats, use_llm=bool(s.use_llm and key), api_key=key, model=s.model,
-                       effort=s.effort, lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,
+                       find_repeats=s.find_repeats, label_sections=s.label_sections,
+                       repeat_voting=s.repeat_voting, clean_titles=s.clean_titles,
+                       lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,
                        tempo_hint=self._tempo_hint())
         self.go.configure(state="disabled")
         self.open_btn.configure(state="disabled")

@@ -17,8 +17,6 @@ dependencies = [
     "imageio-ffmpeg>=0.5",
     "yt-dlp[default,deno]>=2026.1.1",  # default: YouTube challenge solver, deno: JavaScript runtime
     "platformdirs>=3.0",
-    "anthropic>=1.0",
-    "keyring>=24",
 ]
 
 [project.optional-dependencies]

@@ -12,7 +12,7 @@ TensorFlow. The full license and NOTICE are in that folder (`LICENSE`, `NOTICE`)
 
 Installed from PyPI, each under its own license: numpy, scipy, librosa, soundfile, onnxruntime,
 imageio-ffmpeg (bundles an FFmpeg binary, LGPL/GPL depending on build), yt-dlp (Unlicense),
-platformdirs, keyring, anthropic.
+platformdirs, deno (JavaScript runtime used by yt-dlp for YouTube, MIT), yt-dlp-ejs.
 
 ## LilyPond
 

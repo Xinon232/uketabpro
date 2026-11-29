@@ -116,3 +116,43 @@ def test_download_from_link_and_404_message(tmp_path, melody):
                        log=lambda m: None)
     finally:
         server.shutdown()
+
+
+# ---------------------------------------------------------------- song form features
+def test_title_cleanup():
+    from uketabpro.songform import clean_title
+
+    assert clean_title("Ohne Dich(Rammstein)Solo Ukulele") == "Ohne Dich (Rammstein)"
+    assert clean_title("Hey Jude (Beatles Ukulele Cover)") == "Hey Jude (Beatles)"
+    assert clean_title("Riptide - Vance Joy | Ukulele Tutorial") == "Riptide - Vance Joy"
+    assert clean_title("Wonderwall - Ukulele Cover") == "Wonderwall"
+    assert clean_title("Tabs and Chords") == "Tabs and Chords"          # real words are kept
+    assert clean_title("Hallelujah Solo") == "Hallelujah Solo"
+
+
+def test_voting_removes_one_off_notes_and_repeats_are_found():
+    from types import SimpleNamespace
+
+    from uketabpro import songform
+    from uketabpro.model import Bar, Event, Note, Score
+
+    def bar(i, extra=None):
+        evs = [Event(slot=0, notes=[Note(60, amp=0.6)]), Event(slot=4, notes=[Note(64, amp=0.6)]),
+               Event(slot=8, notes=[Note(67, amp=0.6)]), Event(slot=12, notes=[Note(72, amp=0.6)])]
+        if extra:
+            evs.append(Event(slot=extra, notes=[Note(61, amp=0.3)]))   # stray quiet note
+            evs.sort(key=lambda e: e.slot)
+        return Bar(index=i, start=i * 2.0, end=(i + 1) * 2.0, events=evs)
+
+    bars = [bar(0), bar(1, extra=6), bar(2), bar(3), bar(4)]
+    sc = Score(title="t", instrument_key="ukulele", tempo=120, beats_per_bar=4, key="C major", bars=bars)
+    frames = int(12 * 22050 / 512)
+    chroma = np.zeros((12, frames))
+    chroma[[0, 4, 7]] = 1.0
+    an = SimpleNamespace(chroma=chroma, activations={"note": np.zeros((2000, 88))}, act_fps=86.0)
+    form = songform.analyze_form(sc, an, {})
+    assert any(len(g) >= 3 for g in form.groups)
+    removed, added = songform.vote(sc, form, an, {})
+    assert removed == 1 and all(61 not in e.pitches() for e in sc.bars[1].events)
+    reps = songform.find_repeats(sc, songform.analyze_form(sc, an, {}))
+    assert reps and reps[0].times >= 3

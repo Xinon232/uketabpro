@@ -37,7 +37,6 @@ def main() -> int:
         "--collect-submodules", "librosa",
         "--collect-submodules", "yt_dlp",
         "--collect-all", "yt_dlp_ejs",
-        "--collect-submodules", "keyring",
         "--hidden-import", "uketabpro.gui",
     ]
     if deno_bin:
