@@ -156,3 +156,31 @@ def test_voting_removes_one_off_notes_and_repeats_are_found():
     assert removed == 1 and all(61 not in e.pitches() for e in sc.bars[1].events)
     reps = songform.find_repeats(sc, songform.analyze_form(sc, an, {}))
     assert reps and reps[0].times >= 3
+
+
+# ---------------------------------------------------------------- chucks and knocks
+def test_chucks_are_found_and_plain_playing_has_none(melody):
+    from uketabpro.analysis import analyze
+
+    rng = np.random.default_rng(1)
+    plain = render(melody, tempo=100)
+    _, bars, _ = analyze(plain, UKE, beats_per_bar=4, log=lambda m: None)
+    assert not any(e.perc for b in bars for e in b.events)
+
+    # the same song with a chuck (short burst of bright noise) instead of the notes on beat 2 of every bar
+    chuck_beats = [bar * 4 + 1 for bar in range(4)]
+    y = render([(b, p) for b, p in melody if b not in chuck_beats], tempo=100)
+    q = 60 / 100
+    n = int(0.04 * SR)
+    burst = rng.normal(0, 1, n) * np.exp(-np.arange(n) / (0.008 * SR))
+    burst = np.diff(burst, prepend=0)                     # emphasise high frequencies
+    mute_len = int(0.28 * SR)
+    for bar in range(4):
+        a = int((0.5 + (bar * 4 + 1) * q) * SR)
+        # a real chuck mutes the strings that were ringing, then makes a short noisy click
+        y[a:a + mute_len] *= np.exp(-np.arange(mute_len) / (0.006 * SR))
+        y[a:a + n] += 0.9 * burst / np.abs(burst).max()
+    y = (y / np.abs(y).max() * 0.8).astype(np.float32)
+    _, bars, _ = analyze(y, UKE, beats_per_bar=4, log=lambda m: None)
+    chucks = [e for b in bars for e in b.events if e.perc == "chuck"]
+    assert 3 <= len(chucks) <= 5

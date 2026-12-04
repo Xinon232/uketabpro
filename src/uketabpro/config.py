@@ -21,6 +21,7 @@ class Settings:
     label_sections: bool = False    # mark sections (Intro, A, B, ...) - experimental, off by default
     repeat_voting: bool = True      # fix notes by comparing passages that are played several times
     clean_titles: bool = True       # tidy video titles ("... (Ukulele Cover)" -> song name)
+    percussive: bool = True         # write chucks (muted strums, X) and knocks (taps on the body)
     output_dir: str = ""
     lilypond_path: str = ""
 

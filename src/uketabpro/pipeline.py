@@ -30,6 +30,7 @@ class Options:
     label_sections: bool = False   # experimental
     repeat_voting: bool = True
     clean_titles: bool = True
+    percussive: bool = True
     lilypond_path: Optional[str] = None
     formats: List[str] = field(default_factory=lambda: ["pdf", "musicxml", "txt", "json"])
     title: Optional[str] = None
@@ -75,7 +76,8 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
         m = media.load(source, Path(tmp), log, opts.start, opts.end, opts.cookies_from_browser)
     progress(0.15)
 
-    an, bars, extra = analyze(m.audio, inst, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log)
+    an, bars, extra = analyze(m.audio, inst, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log,
+                              percussive=opts.percussive)
     progress(0.6)
     tonic, mode = extra["key"]
     title = opts.title or m.title

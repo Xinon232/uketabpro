@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
+from collections import Counter
+
 import numpy as np
 
 from .media import SAMPLE_RATE
@@ -620,8 +622,9 @@ def detect_strums_and_accents(bars: List[List[Event]], q_notes, onset_env: np.nd
         e.accent = bool(len(e.notes) >= 3 and v >= strong)
     for evs in bars:
         chordal = [e for e in evs if len(e.notes) >= 2 and not e.tremolo]
-        if len(evs) < 7 or len(chordal) < 0.7 * len(evs):
-            for e in evs:
+        played = [e for e in evs if not e.perc]       # chucks keep their own down-strum mark
+        if len(played) < 7 or len(chordal) < 0.7 * len(played):
+            for e in played:
                 e.strum = None
             continue
         sixteenths = any(e.slot % 2 for e in chordal)
@@ -632,9 +635,67 @@ def detect_strums_and_accents(bars: List[List[Event]], q_notes, onset_env: np.nd
                 e.strum = "down" if e.slot % 4 == 0 else "up"
 
 
+# --------------------------------------------------------------------------- chucks and knocks
+def detect_percussive(audio: np.ndarray, notes: List[RawNote], onset_act: np.ndarray, act_fps: float,
+                      min_strength: float = 0.4) -> List[Tuple[float, str]]:
+    """Find chucks (muted strums) and knocks (taps on the body): clear attacks without a new pitched note.
+
+    A chuck is a short burst of noise with most of its energy high up; a knock is a dull thump with its
+    energy low down. Returns (time, "chuck" | "knock").
+    """
+    import librosa
+
+    hop = 256
+    env = librosa.onset.onset_strength(y=audio, sr=SAMPLE_RATE, hop_length=hop)
+    times = librosa.onset.onset_detect(onset_envelope=env, sr=SAMPLE_RATE, hop_length=hop, units="time",
+                                       backtrack=False)
+    if len(times) == 0:
+        return []
+    strong = min_strength * float(np.percentile(env, 99.5))
+    spec = np.abs(librosa.stft(audio, n_fft=2048, hop_length=hop))
+    freqs = librosa.fft_frequencies(sr=SAMPLE_RATE, n_fft=2048)
+    starts = np.array([n.start for n in notes if n.amp >= 0.3])
+    out = []
+    for t in times:
+        f = int(t * SAMPLE_RATE / hop)
+        if f >= len(env) or env[f] < strong:
+            continue
+        if len(starts) and np.min(np.abs(starts - t)) < 0.06:
+            continue                                   # a pitched note starts here: a normal pluck/strum
+        a = max(0, int((t - 0.03) * act_fps))
+        z = int((t + 0.06) * act_fps) + 1
+        if onset_act[a:z].size and float(onset_act[a:z].max()) > 0.5:
+            continue                                   # the note model hears a clear new note
+        seg = spec[:, f:f + 5].mean(axis=1)
+        total = float(seg.sum()) or 1.0
+        high = float(seg[freqs > 2000].sum()) / total
+        low = float(seg[freqs < 300].sum()) / total
+        if high >= 0.25:
+            out.append((float(t), "chuck"))
+        elif low >= 0.25 and high < 0.15:
+            out.append((float(t), "knock"))
+    return out
+
+
+def add_percussive_events(bars: List[List[Event]], hits: List[Tuple[float, str]], grid) -> int:
+    """Put chucks/knocks on the 16th grid where no notes start. Returns how many were added."""
+    flat = [(b, s, t) for b, (_, times) in enumerate(grid) for s, t in enumerate(times)]
+    all_t = np.array([t for _, _, t in flat])
+    added = 0
+    for t, kind in hits:
+        k = int(np.argmin(np.abs(all_t - t)))
+        b, slot, _ = flat[k]
+        if b >= len(bars) or any(e.slot == slot for e in bars[b]):
+            continue
+        bars[b].append(Event(slot=slot, notes=[], perc=kind, strum="down" if kind == "chuck" else None))
+        bars[b].sort(key=lambda e: e.slot)
+        added += 1
+    return added
+
+
 # --------------------------------------------------------------------------- full analysis
 def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_hint: Optional[float] = None,
-            sensitivity: float = 0.5, log: Callable[[str], None] = print) -> Tuple[Analysis, List[Bar], Dict]:
+            sensitivity: float = 0.5, log: Callable[[str], None] = print, percussive: bool = True) -> Tuple[Analysis, List[Bar], Dict]:
     import librosa
 
     log("Detecting notes (Basic Pitch model) ...")
@@ -683,6 +744,12 @@ def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_h
     if key2 != key:
         key = key2
         chords = label_chords(grid, chroma, q, slots, key)
+    if percussive:
+        hits = detect_percussive(audio, notes, act["onset"], fps)
+        add_percussive_events(ev_bars, hits, grid)
+        kinds = Counter(e.perc for evs in ev_bars for e in evs if e.perc)
+        if kinds:
+            log(f"  {kinds.get('chuck', 0)} chuck(s), {kinds.get('knock', 0)} knock(s)")
     detect_rests(ev_bars, q, grid, slots)
 
     bars = []

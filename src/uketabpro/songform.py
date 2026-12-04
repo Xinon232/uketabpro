@@ -149,7 +149,7 @@ def vote(score: Score, form: Form, an, extra, min_copies: int = 3) -> Tuple[int,
                     else:
                         keep.append(n)
                 e.notes = keep
-            b.events = [e for e in b.events if e.notes]
+            b.events = [e for e in b.events if e.notes or e.perc]
             # 2) add notes that most repetitions have but this one missed, if the audio shows them
             for (eighth, pitch), cnt in support.items():
                 if (eighth, pitch) in s or cnt / k < 0.66:

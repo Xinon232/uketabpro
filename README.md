@@ -53,6 +53,7 @@ Paste a YouTube link or pick a video/audio file, choose where to save, click **M
 |---|---|---|
 | Use repeat signs | on | Passages played (nearly) the same several times in a row are written once with repeat signs. |
 | Fix notes using repeated parts | on | Compares every repetition of a passage: quiet notes that only some repetitions have are removed as detection errors, notes most repetitions have but one missed are added back when the audio shows them. |
+| Chucks and knocks | on | Muted strums ("chucks") are written as an X on every string, taps on the body as "knock". Found 15 of 17 chucks in a published Addams Family tab, and none in songs without them. |
 | Tidy video titles | on | "Hey Jude (Beatles Ukulele Cover)" becomes "Hey Jude (Beatles)". |
 | Mark sections (experimental) | off | Labels sections A, B, C... with playing hints (fingerpicked / strummed / tremolo). Useful, but the boundaries are not always where a musician would put them. |
 
@@ -66,7 +67,7 @@ uketabpro tab song.mp3 --instrument ukulele-lowg --beats 3   # force 3/4 (defaul
 uketabpro tab song.mp4 --tempo 70                # if the tempo comes out doubled or halved
 ```
 
-Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-title-cleanup`,
+Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-title-cleanup`,
 `--sections` (turn on section labels).
 
 Other:

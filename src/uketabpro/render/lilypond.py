@@ -30,6 +30,16 @@ def _pitch(p: int) -> str:
     return LY_NAMES[p % 12] + ("'" * octv if octv > 0 else "," * (-octv))
 
 
+def _perc_tok(ev, inst, dur: str) -> str:
+    """Chuck: an X on every string. Knock: an X on the lowest line, marked 'knock'."""
+    n = len(inst.strings)
+    if ev.perc == "knock":
+        p = inst.strings[0][1]
+        return f"\\deadNote {_pitch(p)}{dur}\\{n}^\\markup \\tiny \\italic \"knock\""
+    parts = [f"{_pitch(p)}\\{n - i}" for i, (_, p) in enumerate(inst.strings)]
+    return "\\deadNotesOn <" + " ".join(parts) + ">" + dur + " \\deadNotesOff"
+
+
 def _chord_tok(ev, n_strings: int, dur: str) -> str:
     items = sorted(((n.pitch, n.string) for n in ev.notes), key=lambda x: x[0])
     parts = [f"{_pitch(p)}\\{n_strings - s}" if s is not None else _pitch(p) for p, s in items]
@@ -90,6 +100,20 @@ def to_lilypond(score: Score) -> str:
                     pos += d
                     continue
                 ev = sp.event
+                if ev.perc:
+                    # percussive hits are short: write the hit, then rests for the rest of the span
+                    if j == 0 and not sp.tie_in:
+                        hit = min(d, 4)  # a muted hit is short: at most a quarter note, then rests
+                        t = _perc_tok(ev, inst, DUR[hit])
+                        if ev.strum:
+                            arrow = "\u2193" if ev.strum == "down" else "\u2191"
+                            t += f'_\\markup \\override #\'(font-name . "DejaVu Sans") \\fontsize #-1 "{arrow}"'
+                        toks.append(t)
+                        toks += [f"r{DUR[r]}" for r in split_duration(pos + hit, d - hit, bar_slots=slots)]
+                    else:
+                        toks.append(f"r{DUR[d]}")
+                    pos += d
+                    continue
                 t = _chord_tok(ev, n_str, DUR[d])
                 first_seg = j == 0 and not sp.tie_in
                 if first_seg:
@@ -116,7 +140,7 @@ def to_lilypond(score: Score) -> str:
         nb = val + 1
         if (nb < len(score.bars) and prev_last is not None and not prev_rest
                 and (not score.bars[nb].events or score.bars[nb].events[0].slot > 0)):
-            if toks and not toks[-1].startswith("r"):
+            if toks and not toks[-1].startswith("r") and not prev_last.perc:
                 toks[-1] += "~"
         printed += 1
         line = " ".join(toks) + " |"
@@ -182,7 +206,7 @@ def to_lilypond(score: Score) -> str:
 \markup \vspace #0.5
 {diagram_block}\markup \vspace #0.4
 \markup \fill-line {{ \small "Rhythm is on the tab: beamed stems = 8ths/16ths, single stem = quarter, double stem = half, no stem = whole." }}
-\markup \fill-line {{ \small "Each note rings until the next one. Tie = hold, don't re-pick. trem.~~~ = tremolo. Arrows = strum direction. > = accent." }}
+\markup \fill-line {{ \small "Each note rings until the next one. Tie = hold, don't re-pick. X = chuck (muted strum). trem.~~~ = tremolo. Arrows = strum direction. > = accent." }}
 {remarks}\markup \vspace #1
 
 music = {{

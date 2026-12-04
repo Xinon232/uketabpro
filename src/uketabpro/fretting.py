@@ -84,7 +84,7 @@ def _playable_pitches(ev: Event, inst: Instrument) -> List[int]:
 
 
 def assign_frets(bars: List[Bar], inst: Instrument) -> None:
-    events: List[Event] = [e for b in bars for e in b.events]
+    events: List[Event] = [e for b in bars for e in b.events if e.notes]  # chucks/knocks have no frets
     if not events:
         return
     cand: List[List[Fingering]] = []

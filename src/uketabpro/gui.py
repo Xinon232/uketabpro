@@ -20,6 +20,7 @@ FEATURES = [
     ("label_sections", "Mark sections (experimental)", "A, B, C ... with playing hints; not always reliable"),
     ("repeat_voting", "Fix notes using repeated parts",
      "compares every repetition of a passage to remove stray notes and add missed ones"),
+    ("percussive", "Chucks and knocks", "muted strums are written as X, taps on the body as knocks"),
     ("clean_titles", "Tidy video titles", 'turns "Song (Ukulele Cover)" into "Song"'),
 ]
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -232,7 +233,7 @@ class App:
 
         opts = Options(instrument=s.instrument, beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
                        find_repeats=s.find_repeats, label_sections=s.label_sections,
-                       repeat_voting=s.repeat_voting, clean_titles=s.clean_titles,
+                       repeat_voting=s.repeat_voting, clean_titles=s.clean_titles, percussive=s.percussive,
                        lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,
                        tempo_hint=self._tempo_hint())
         self.go.configure(state="disabled")

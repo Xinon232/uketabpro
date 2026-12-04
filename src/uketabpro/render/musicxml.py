@@ -84,6 +84,7 @@ def to_musicxml(score: Score) -> str:
         chord_at = dict(bar.chords)
         spans, prev_last, prev_rest = bar_spans(bar, prev_last, slots, prev_rest)
         next_is_tie = (val + 1 < len(score.bars) and prev_last is not None and not prev_rest
+                       and not prev_last.perc
                        and (not score.bars[val + 1].events or score.bars[val + 1].events[0].slot > 0))
         for si, sp in enumerate(spans):
             segs = split_duration(sp.start, sp.length, dots=True, bar_slots=slots)
@@ -99,6 +100,36 @@ def to_musicxml(score: Score) -> str:
                     pos += d
                     continue
                 ev = sp.event
+                if ev.perc:
+                    # chuck: X notehead on every string; knock: X on the lowest string with a "knock" text
+                    if j == 0 and not sp.tie_in:
+                        hit = min(d, 4)  # a muted hit is short: at most a quarter note, then rests
+                        rest_after = split_duration(pos + hit, d - hit, bar_slots=slots)
+                        d = hit
+                        typ, dots = TYPES[d]
+                        dot_xml = "<dot/>" * dots
+                        if ev.perc == "knock":
+                            out.append('<direction placement="above"><direction-type><words>knock</words>'
+                                       '</direction-type></direction>')
+                        strings = inst.strings[:1] if ev.perc == "knock" else inst.strings
+                        for ni, (_, p) in enumerate(strings):
+                            step, alter = STEPS[p % 12]
+                            idx = inst.strings.index((_, p))
+                            out.append(
+                                "<note>" + ("<chord/>" if ni > 0 else "")
+                                + f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "")
+                                + f"<octave>{p // 12 - 1}</octave></pitch>"
+                                + f"<duration>{d}</duration><type>{typ}</type>{dot_xml}<notehead>x</notehead>"
+                                + f"<notations><technical><string>{n_str - idx}</string><fret>0</fret>"
+                                + "</technical></notations></note>")
+                        for r in rest_after:
+                            rt, rd = TYPES[r]
+                            out.append(f"<note><rest/><duration>{r}</duration><type>{rt}</type>{'<dot/>' * rd}</note>")
+                        d = hit + sum(rest_after)
+                    else:
+                        out.append(f"<note><rest/><duration>{d}</duration><type>{typ}</type>{dot_xml}</note>")
+                    pos += d
+                    continue
                 tie_start = j < len(segs) - 1 or (si == len(spans) - 1 and j == len(segs) - 1 and next_is_tie)
                 tie_stop = j > 0 or sp.tie_in
                 for ni, n in enumerate(sorted(ev.notes, key=lambda n: n.pitch)):
