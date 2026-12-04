@@ -206,7 +206,8 @@ def to_lilypond(score: Score) -> str:
 \markup \vspace #0.5
 {diagram_block}\markup \vspace #0.4
 \markup \fill-line {{ \small "Rhythm is on the tab: beamed stems = 8ths/16ths, single stem = quarter, double stem = half, no stem = whole." }}
-\markup \fill-line {{ \small "Each note rings until the next one. Tie = hold, don't re-pick. X = chuck (muted strum). trem.~~~ = tremolo. Arrows = strum direction. > = accent." }}
+\markup \fill-line {{ \small "Each note rings until the next one. Tie = hold, don't re-pick. > = accent. Arrows = strum direction." }}
+\markup \fill-line {{ \small "X = chuck (muted strum). trem.~~~ = tremolo (fast repeated picking of the top note)." }}
 {remarks}\markup \vspace #1
 
 music = {{
