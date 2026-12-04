@@ -195,12 +195,12 @@ def to_lilypond(score: Score) -> str:
   system-system-spacing.minimum-distance = #19
   ragged-bottom = ##t
   ragged-last = ##t
-  oddFooterMarkup = \markup \fill-line {{ \tiny "Transcribed with uketabpro from: {_esc(score.source)[:90]}" \tiny \fromproperty #'page:page-number-string }}
+  oddFooterMarkup = \markup \fill-line {{ \tiny "{'Arranged' if score.arrangement else 'Transcribed'} with uketabpro from: {_esc(score.source)[:90]}" \tiny \fromproperty #'page:page-number-string }}
   evenFooterMarkup = \oddFooterMarkup
 }}
 \header {{
   title = "{_esc(score.title)}"
-  subtitle = "{_esc(inst.name)}"
+  subtitle = "{_esc(inst.name)}{' - arrangement: ' + _esc(score.arrangement) if score.arrangement else ''}"
   tagline = ##f
 }}
 \markup \vspace #0.5

@@ -12,16 +12,21 @@ from typing import Callable, Dict, List, Optional
 from . import media
 from .analysis import analyze, detect_strums_and_accents
 from .fretting import assign_frets
-from .model import INSTRUMENTS, Score
+from .model import INSTRUMENTS, STYLES, Score
 from .render.lilypond import render_pdf
 from .render.musicxml import write_musicxml
 from .render.text import to_text
 from . import songform
 
 
+MODES = {"ukulele": "Ukulele recording", "arrange": "Any music (arrange for ukulele)"}
+
+
 @dataclass
 class Options:
     instrument: str = "ukulele"
+    mode: str = "ukulele"           # "ukulele": transcribe a ukulele recording; "arrange": any music
+    style: str = "chordmelody"      # arrangement style for mode "arrange" (see arrange.STYLES)
     beats_per_bar: int = 0          # 0 = detect 3/4 or 4/4
     tempo_hint: Optional[float] = None
     sensitivity: float = 0.5
@@ -76,22 +81,44 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
         m = media.load(source, Path(tmp), log, opts.start, opts.end, opts.cookies_from_browser)
     progress(0.15)
 
-    an, bars, extra = analyze(m.audio, inst, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log,
-                              percussive=opts.percussive)
+    if opts.mode not in MODES:
+        raise ValueError(f"Unknown mode '{opts.mode}'. Choose from: {', '.join(MODES)}")
+    arranging = opts.mode == "arrange"
+    if arranging:
+        from .analysis import Analysis
+        from .arrange import arrange
+
+        log(f"Arranging for ukulele: {STYLES.get(opts.style, opts.style)}")
+        bars, info = arrange(m.audio, inst, opts.style, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log)
+        an = Analysis(notes=info["melody"], activations=info["activations"], act_fps=info["act_fps"],
+                      chroma=info["chroma"], onset_env=info["onset_env"], eighths=None, tempo=info["tempo"],
+                      downbeats=[])
+        extra = {"grid": info["grid"], "key": info["key"], "beats_per_bar": info["beats_per_bar"]}
+    else:
+        an, bars, extra = analyze(m.audio, inst, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log,
+                                  percussive=opts.percussive)
     progress(0.6)
     tonic, mode = extra["key"]
     title = opts.title or m.title
     if opts.clean_titles and not opts.title:
         title = songform.clean_title(title)
     score = Score(title=title, instrument_key=opts.instrument, tempo=an.tempo,
-                  beats_per_bar=extra["beats_per_bar"], key=f"{tonic} {mode}", bars=bars, source=m.source)
+                  beats_per_bar=extra["beats_per_bar"], key=f"{tonic} {mode}", bars=bars, source=m.source,
+                  arrangement=STYLES[opts.style].lower() if arranging else "")
     log(f"Key: {score.key}")
+    if arranging and info["semis"]:
+        o = info["original_key"]
+        capo = (-info["semis"]) % 12
+        tip = (f"To play along with the recording, put a capo on fret {capo}." if capo <= 5 else
+               f"The recording sounds {12 - capo} semitone(s) lower than this arrangement.")
+        warnings.append(f"Arranged in {score.key} to suit the ukulele (the recording is in {o[0]} {o[1]}). {tip}")
+        score.notes.append(f"Arranged in {score.key} (the recording is in {o[0]} {o[1]}). {tip}")
 
     form = None
     if opts.find_repeats or opts.label_sections or opts.repeat_voting:
         log("Looking for repeated parts ...")
         form = songform.analyze_form(score, an, extra)
-    if opts.repeat_voting and form is not None:
+    if opts.repeat_voting and form is not None and not arranging:
         removed, added = songform.vote(score, form, an, extra)
         if removed or added:
             log(f"  repeated parts: removed {removed} stray note(s), added {added} missed note(s)")
@@ -99,7 +126,8 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
 
     log("Choosing strings and frets ...")
     assign_frets(score.bars, inst)
-    detect_strums_and_accents([b.events for b in score.bars], extra["quantized"], an.onset_env, extra["grid"])
+    if not arranging:      # arrangements set their own strum marks
+        detect_strums_and_accents([b.events for b in score.bars], extra["quantized"], an.onset_env, extra["grid"])
     if form is not None and opts.label_sections:
         score.sections = songform.label_sections(score, form)
         if score.sections:

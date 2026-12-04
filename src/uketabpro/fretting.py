@@ -90,6 +90,11 @@ def assign_frets(bars: List[Bar], inst: Instrument) -> None:
     cand: List[List[Fingering]] = []
     pitch_lists: List[List[int]] = []
     for ev in events:
+        if all(n.string is not None and n.fret is not None for n in ev.notes):
+            # already fingered (chord shapes of an arrangement): keep, but let neighbours move around it
+            pitch_lists.append([n.pitch for n in ev.notes])
+            cand.append([tuple((n.string, n.fret) for n in ev.notes)])
+            continue
         pitches = _playable_pitches(ev, inst)
         pitch_lists.append(pitches)
         cand.append(_candidates(pitches, inst) or [tuple()])

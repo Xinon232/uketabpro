@@ -58,7 +58,7 @@ class App:
         self.msgs: "queue.Queue[tuple]" = queue.Queue()
         self.result = None
         root.title(f"UkeTabPro {__version__}")
-        root.minsize(620, 560)
+        root.minsize(620, 660)
         self._images = []  # keep references, Tk does not
         self._set_icon(root)
         self._header(root)
@@ -78,8 +78,29 @@ class App:
         ttk.Entry(frm, textvariable=self.out).grid(row=3, column=0, columnspan=2, sticky="ew", **pad)
         ttk.Button(frm, text="Choose...", command=self.browse_out).grid(row=3, column=2, **pad)
 
+        kind = ttk.LabelFrame(frm, text="What is in the recording?", padding=8)
+        kind.grid(row=4, column=0, columnspan=3, sticky="ew", pady=6)
+        kind.columnconfigure(2, weight=1)
+        self.mode = tk.StringVar(value="ukulele")       # always starts at "Ukulele recording"
+        ttk.Radiobutton(kind, text="Ukulele recording", value="ukulele", variable=self.mode,
+                        command=self._mode_changed).grid(row=0, column=0, sticky="w")
+        ttk.Label(kind, text="writes down exactly what the ukulele plays", foreground="#666").grid(
+            row=0, column=1, columnspan=2, sticky="w", padx=(10, 0))
+        ttk.Radiobutton(kind, text="Any music", value="arrange", variable=self.mode,
+                        command=self._mode_changed).grid(row=1, column=0, sticky="w")
+        ttk.Label(kind, text="band, piano, singer ... arranged for ukulele as", foreground="#666").grid(
+            row=1, column=1, sticky="w", padx=(10, 6))
+        from .model import STYLES
+
+        self.style_names = STYLES
+        style_label = STYLES.get(self.settings.arrange_style, STYLES["chordmelody"])
+        self.style = tk.StringVar(value=style_label)
+        self.style_box = ttk.Combobox(kind, textvariable=self.style, values=list(STYLES.values()),
+                                      state="disabled", width=20)
+        self.style_box.grid(row=1, column=2, sticky="w")
+
         opts = ttk.LabelFrame(frm, text="Options", padding=8)
-        opts.grid(row=4, column=0, columnspan=3, sticky="ew", pady=6)
+        opts.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
         opts.columnconfigure(3, weight=1)
         ttk.Label(opts, text="Tuning").grid(row=0, column=0, sticky="w")
         self.inst = tk.StringVar(value=self.settings.instrument)
@@ -100,17 +121,20 @@ class App:
         ttk.Scale(opts, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, columnspan=3, sticky="ew", padx=6)
 
         auto = ttk.LabelFrame(frm, text="Automatic clean-up (the preset is recommended)", padding=8)
-        auto.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
+        auto.grid(row=6, column=0, columnspan=3, sticky="ew", pady=6)
         auto.columnconfigure(1, weight=1)
         self.features = {}
+        self.feature_boxes = {}
         for i, (name, label, hint) in enumerate(FEATURES):
             var = tk.BooleanVar(value=bool(getattr(self.settings, name)))
             self.features[name] = var
-            ttk.Checkbutton(auto, text=label, variable=var).grid(row=i, column=0, sticky="w")
+            box = ttk.Checkbutton(auto, text=label, variable=var)
+            box.grid(row=i, column=0, sticky="w")
+            self.feature_boxes[name] = box
             ttk.Label(auto, text=hint, foreground="#666").grid(row=i, column=1, sticky="w", padx=(10, 0))
 
         bar = ttk.Frame(frm)
-        bar.grid(row=6, column=0, columnspan=3, sticky="ew", pady=4)
+        bar.grid(row=7, column=0, columnspan=3, sticky="ew", pady=4)
         bar.columnconfigure(0, weight=1)
         style = ttk.Style(root)
         try:
@@ -134,9 +158,23 @@ class App:
             self.lily_btn.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         self.log = tk.Text(frm, height=10, wrap="word", state="disabled")
-        self.log.grid(row=7, column=0, columnspan=3, sticky="nsew")
-        frm.rowconfigure(7, weight=1)
+        self.log.grid(row=8, column=0, columnspan=3, sticky="nsew")
+        frm.rowconfigure(8, weight=1)
         root.after(100, self.poll)
+
+    def _mode_changed(self):
+        arranging = self.mode.get() == "arrange"
+        self.style_box.configure(state="readonly" if arranging else "disabled")
+        # these only apply to ukulele recordings
+        for name in ("repeat_voting", "percussive"):
+            self.feature_boxes[name].configure(state="disabled" if arranging else "normal")
+        self.go.configure(text="Make arrangement" if arranging else "Make tab")
+
+    def _style_key(self) -> str:
+        for k, v in self.style_names.items():
+            if v == self.style.get():
+                return k
+        return "chordmelody"
 
     # ------------------------------------------------------------------ look
     def _image(self, size: int):
@@ -228,10 +266,12 @@ class App:
         for name, var in self.features.items():
             setattr(s, name, bool(var.get()))
         s.output_dir = self.out.get().strip()
+        s.arrange_style = self._style_key()
         save_settings(s)
         from .pipeline import Options
 
-        opts = Options(instrument=s.instrument, beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
+        opts = Options(instrument=s.instrument, mode=self.mode.get(), style=s.arrange_style,
+                       beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
                        find_repeats=s.find_repeats, label_sections=s.label_sections,
                        repeat_voting=s.repeat_voting, clean_titles=s.clean_titles, percussive=s.percussive,
                        lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,

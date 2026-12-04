@@ -24,6 +24,8 @@ def _cmd_tab(args) -> int:
     formats = [f.strip() for f in args.formats.split(",")] if args.formats else ["pdf", "musicxml", "txt", "json"]
     opts = Options(
         instrument=args.instrument or s.instrument,
+        mode=args.mode,
+        style=args.style or s.arrange_style,
         beats_per_bar=args.beats or s.beats_per_bar,
         tempo_hint=args.tempo,
         sensitivity=args.sensitivity if args.sensitivity is not None else s.sensitivity,
@@ -149,6 +151,12 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("input", help="video/audio file or YouTube link")
     t.add_argument("-o", "--output", help="output folder (default: current folder)")
     t.add_argument("--instrument", choices=list(INSTRUMENTS), help="tuning (default: ukulele = GCEA high G)")
+    t.add_argument("--mode", choices=["ukulele", "arrange"], default="ukulele",
+                   help="ukulele = transcribe a ukulele recording (default); arrange = any music (band, piano, "
+                        "singer ...) arranged for ukulele")
+    t.add_argument("--style", choices=["chords", "melody", "chordmelody"],
+                   help="with --mode arrange: chords = chord shapes + strumming, melody = the tune as single "
+                        "notes, chordmelody = tune on top of chord shapes (default)")
     t.add_argument("--beats", type=int, choices=[2, 3, 4, 6], help="beats per bar (default: detect 3 or 4)")
     t.add_argument("--tempo", type=float, help="approximate tempo in BPM, if the detected one is off")
     t.add_argument("--sensitivity", type=float, help="0..1, higher keeps quieter notes (default 0.5)")

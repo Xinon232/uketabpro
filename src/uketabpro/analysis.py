@@ -50,7 +50,7 @@ def detect_notes(audio: np.ndarray, inst: Instrument, sensitivity: float = 0.5) 
     events = basic_pitch.output_to_notes(out, onset_thresh=onset_t, frame_thresh=frame_t, min_note_len_ms=80,
                                          min_freq=lo_hz, max_freq=hi_hz)
     notes = [RawNote(s, e, p, a) for s, e, p, a in events]
-    fps = out["note"].shape[0] / (len(audio) / SAMPLE_RATE)
+    fps = basic_pitch.frames_per_second()
     return notes, out, fps
 
 

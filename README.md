@@ -3,6 +3,10 @@
 Turn a ukulele video, an audio file or a YouTube link into a playable **tab with rhythm**: stems, beams,
 ties and rests under the fret numbers, chord names, strum arrows and tremolo marks.
 
+It also **arranges any other music for ukulele** (a band, a piano, a singer): it finds the tune and the
+chords, moves them to a key that is easy on the ukulele and writes chords with strumming, the melody, or a
+chord-melody arrangement.
+
 Runs on **Windows and Linux**, completely offline (only YouTube links need the internet). No account,
 no API key, nothing is uploaded anywhere.
 
@@ -47,6 +51,17 @@ uketabpro
 
 Paste a YouTube link or pick a video/audio file, choose where to save, click **Make tab**.
 
+**What is in the recording?** (always starts at *Ukulele recording*)
+
+| Choice | What you get |
+|---|---|
+| Ukulele recording | A transcription: exactly what the ukulele in the recording plays. |
+| Any music | An arrangement for ukulele of a song played by other instruments or sung. Pick the style: **Chords + strumming** (chord shapes with a strum pattern from the song's rhythm), **Melody** (the tune as single notes) or **Chord-melody** (the tune on top of chord shapes, fingerstyle; default). If the song's key is awkward on the ukulele (Eb, Ab, ...) it is moved to an easy one and the sheet tells you which capo fret plays along with the recording. |
+
+In test songs with drums, bass, piano and a sung melody (4 songs, 4 keys, 3/4 and 4/4) the chords came out
+right in 60 of 60 bars, and 79-100% of the melody notes were found (the rest are mostly repeated notes
+that run together). Real band recordings with loud guitars, backing vocals or effects will be less accurate.
+
 **Automatic clean-up** (switches in the window; the preset is recommended):
 
 | Switch | Default | What it does |
@@ -65,6 +80,8 @@ uketabpro tab song.mp4 -o tabs/                  # local video or audio (mp4, mk
 uketabpro tab song.mp4 --title "Ohne Dich" --start 12 --end 95
 uketabpro tab song.mp3 --instrument ukulele-lowg --beats 3   # force 3/4 (default: detected)
 uketabpro tab song.mp4 --tempo 70                # if the tempo comes out doubled or halved
+uketabpro tab band.mp3 --mode arrange            # any music: chord-melody arrangement for ukulele
+uketabpro tab band.mp3 --mode arrange --style chords   # or: melody
 ```
 
 Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-title-cleanup`,
@@ -103,10 +120,17 @@ Tunings: `ukulele` (G C E A, high G, default), `ukulele-lowg`, `baritone` (D G B
    switched on, for section labels.
 9. **Output**: LilyPond PDF, MusicXML, text and JSON.
 
+For **Any music**, steps 4-8 are replaced by an arrangement: the melody is tracked through the note
+activations (a Viterbi search that prefers the strongest voice on top, smooth motion and long notes; stretches
+where no voice stands out above the accompaniment are left empty), the chords are named from the
+accompaniment alone (so melody notes don't change chord names), and the key/octave is chosen so the chord
+shapes are easy and the tune fits the fretboard. Chord-melody puts the tune on top of a chord shape at each
+chord change and on beat 1.
+
 
 ## Limits
 
-- Best on solo ukulele recordings. Singing, other instruments or heavy effects reduce accuracy.
+- Transcription is best on solo ukulele recordings (use *Any music* for everything else). Singing, other instruments or heavy effects reduce accuracy.
 - Slow songs with many 16th notes and fast songs with 8th notes can look identical to a computer
   (for example 67 BPM vs 134 BPM). If the tab has twice or half the expected number of bars, set the
   tempo (field in the window, or `--tempo`).

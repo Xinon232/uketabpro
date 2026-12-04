@@ -44,6 +44,9 @@ class Instrument:
         return list(range(len(self.strings), 0, -1))
 
 
+# arrangement styles for "any music" (see arrange.py)
+STYLES: Dict[str, str] = {"chords": "Chords + strumming", "melody": "Melody", "chordmelody": "Chord-melody"}
+
 INSTRUMENTS: Dict[str, Instrument] = {
     "ukulele": Instrument("Ukulele (G C E A, high G)", [("G", 67), ("C", 60), ("E", 64), ("A", 69)]),
     "ukulele-lowg": Instrument("Ukulele (G C E A, low G)", [("G", 55), ("C", 60), ("E", 64), ("A", 69)]),
@@ -109,6 +112,7 @@ class Score:
     repeats: List[Repeat] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)  # remarks printed on the sheet
     source: str = ""
+    arrangement: str = ""         # "" = transcription of a ukulele recording, else the arrangement style
 
     @property
     def slots_per_bar(self) -> int:
@@ -135,4 +139,5 @@ class Score:
                      beats_per_bar=d["beats_per_bar"], key=d["key"], bars=bars,
                      sections=[Section(**s) for s in d.get("sections", [])],
                      repeats=[Repeat(**r) for r in d.get("repeats", [])],
-                     notes=d.get("notes", []), source=d.get("source", ""))
+                     notes=d.get("notes", []), source=d.get("source", ""),
+                     arrangement=d.get("arrangement", ""))

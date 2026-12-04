@@ -1,0 +1,121 @@
+"""'Any music' mode: arranging a band/piano/singer recording for ukulele."""
+
+import wave
+
+import numpy as np
+import pytest
+
+from uketabpro import arrange as AR
+from uketabpro.model import INSTRUMENTS
+
+from .conftest import SR, midi_hz, pluck
+
+UKE = INSTRUMENTS["ukulele"]
+NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+
+
+def _voice(freq, dur):
+    """Sung-like tone: soft attack, vibrato, smooth release (unlike a plucked string)."""
+    t = np.arange(int(dur * SR)) / SR
+    f = freq * (1 + 0.012 * np.minimum(1, t / 0.25) * np.sin(2 * np.pi * 5.6 * t))
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    out = sum(np.sin(k * ph) / k for k in range(1, 8) if k * freq < SR / 2.3)
+    return out * np.clip(np.minimum(t / 0.04, (dur - t) / 0.06), 0, 1)
+
+
+def band_song(chords, melody, tempo=80, lead=0.5):
+    """Piano chords on every beat + bass + a sung melody. chords: one per bar; melody: (beat, midi, beats)."""
+    q = 60 / tempo
+    y = np.zeros(int((lead + len(chords) * 4 * q + 1.5) * SR))
+
+    def add(sig, t, gain):
+        a = int(t * SR)
+        y[a:a + len(sig)] += gain * sig[: len(y) - a]
+
+    for b, ch in enumerate(chords):
+        minor = ch.endswith("m")
+        root = NAMES.index(ch.rstrip("m"))
+        pcs = [root, root + (3 if minor else 4), root + 7]
+        add(pluck(midi_hz(36 + root), 4 * q), lead + b * 4 * q, 0.5)
+        for beat in range(4):
+            for pc in pcs:
+                add(pluck(midi_hz(52 + (pc - 4) % 12), q * 0.95), lead + (b * 4 + beat) * q, 0.15)
+    truth = []
+    for beat, p, d in melody:
+        t = lead + beat * q
+        add(_voice(midi_hz(p), d * q * 0.97), t, 0.35)
+        truth.append((t, p))
+    y /= np.abs(y).max()
+    return (0.8 * y).astype(np.float32), truth
+
+
+EB_CHORDS = ["Eb", "Bb", "Cm", "Ab", "Eb", "Cm", "Ab", "Bb"]
+EB_TUNE = [(0, 70, 1), (1, 75, 1), (2, 74, 1), (3, 75, 1), (4, 77, 2), (6, 74, 2), (8, 72, 1), (9, 70, 1),
+           (10, 72, 1), (11, 74, 1), (12, 75, 4), (16, 79, 1.5), (17.5, 77, 0.5), (18, 75, 1), (19, 74, 1),
+           (20, 72, 2), (22, 70, 2), (24, 68, 1), (25, 70, 1), (26, 72, 1), (27, 74, 1), (28, 75, 4)]
+
+
+@pytest.fixture(scope="module")
+def eb_song():
+    return band_song(EB_CHORDS, EB_TUNE)
+
+
+def test_labels_and_shapes():
+    assert AR.transpose_label("Eb", -3) == "C"
+    assert AR.transpose_label("Bbm7", 2) == "Cm7"
+    assert AR.transpose_label("B", 1) == "C"
+    v = AR.melody_voicing(72, "C", UKE)       # C5 on top of a C chord
+    assert max(n.pitch for n in v) == 72 and len(v) >= 2
+    assert all(n.pitch % 12 in (0, 4, 7) for n in v)
+
+
+def test_awkward_key_is_moved_to_an_easy_one():
+    semis, octv = AR.choose_transposition([70, 75, 77, 72], ["Eb", "Bb", "Cm", "Ab"], UKE, "chordmelody")
+    new = {AR.transpose_label(c, semis) for c in ["Eb", "Bb", "Cm", "Ab"]}
+    assert new <= {"C", "G", "Am", "F", "D", "A", "Bm", "Em", "Dm"}
+
+
+@pytest.mark.parametrize("style", ["chords", "melody", "chordmelody"])
+def test_arrangement_of_a_band_recording(eb_song, style):
+    y, truth = eb_song
+    bars, info = AR.arrange(y, UKE, style=style, log=lambda m: None)
+    assert info["original_key"] == ("Eb", "major")
+    assert info["beats_per_bar"] == 4 and abs(info["tempo"] - 80) < 5
+    # chords of the recording (before transposition), one per bar
+    got = [c[0][1] for c in info["chords_original"][: len(EB_CHORDS)]]
+    assert sum(g.rstrip("7") == t for g, t in zip(got, EB_CHORDS)) >= 7
+    # melody notes found at the right time and pitch
+    mel = info["melody"]
+    hits = sum(any(abs(x.start - t) < 0.09 and x.pitch == p for x in mel) for t, p in truth)
+    assert hits >= 0.8 * len(truth)
+    # every event is playable on the ukulele
+    for b in bars:
+        for e in b.events:
+            assert all(UKE.lowest <= n.pitch <= UKE.highest for n in e.notes)
+    if style == "chords":
+        assert all(e.strum for b in bars for e in b.events)
+    if style == "melody":
+        assert all(len(e.notes) == 1 for b in bars for e in b.events)
+
+
+def test_pipeline_any_music_mode(tmp_path, eb_song):
+    from uketabpro.model import Score
+    from uketabpro.pipeline import Options, transcribe
+
+    y, _ = eb_song
+    src = tmp_path / "band.wav"
+    with wave.open(str(src), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes((y * 32767).astype("<i2").tobytes())
+    res = transcribe(str(src), tmp_path / "out", Options(mode="arrange", style="chordmelody",
+                                                         formats=["json", "txt", "musicxml"]), log=lambda m: None)
+    sc = res.score
+    assert sc.arrangement == "chord-melody"
+    assert sc.key != "Eb major" and any("capo" in w for w in res.warnings)
+    assert all(n.fret is not None for b in sc.bars for e in b.events for n in e.notes)
+    assert Score.from_dict(sc.to_dict()).arrangement == "chord-melody"
+    assert "arrangement" in res.files["txt"].read_text()
+    with pytest.raises(ValueError, match="mode"):
+        transcribe(str(src), tmp_path / "out", Options(mode="piano"), log=lambda m: None)

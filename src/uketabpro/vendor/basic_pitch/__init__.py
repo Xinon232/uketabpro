@@ -85,6 +85,12 @@ def run_inference(audio: np.ndarray) -> Dict[str, np.ndarray]:
     return result
 
 
+def frames_per_second() -> float:
+    """Average rate of the model's output frames (windows overlap, so it is not exactly 86 per second)."""
+    window_offset = (FFT_HOP / AUDIO_SAMPLE_RATE) * (ANNOT_N_FRAMES - (AUDIO_N_SAMPLES / FFT_HOP)) + 0.0018
+    return 1.0 / (FFT_HOP / AUDIO_SAMPLE_RATE - window_offset / ANNOT_N_FRAMES)
+
+
 def model_frames_to_time(n_frames: int) -> np.ndarray:
     original_times = np.arange(n_frames) * FFT_HOP / AUDIO_SAMPLE_RATE
     window_numbers = np.floor(np.arange(n_frames) / ANNOT_N_FRAMES)
