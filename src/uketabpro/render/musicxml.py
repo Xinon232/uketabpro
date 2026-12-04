@@ -16,9 +16,10 @@ TYPES = {1: ("16th", 0), 2: ("eighth", 0), 3: ("eighth", 1), 4: ("quarter", 0), 
 KINDS = {"": "major", "m": "minor", "7": "dominant", "m7": "minor-seventh", "maj7": "major-seventh",
          "sus4": "suspended-fourth"}
 ROOT_ALTER = {"C": ("C", 0), "C#": ("C", 1), "D": ("D", 0), "Eb": ("E", -1), "E": ("E", 0), "F": ("F", 0),
-              "F#": ("F", 1), "G": ("G", 0), "Ab": ("A", -1), "A": ("A", 0), "Bb": ("B", -1), "B": ("B", 0)}
+              "F#": ("F", 1), "G": ("G", 0), "Ab": ("A", -1), "A": ("A", 0), "Bb": ("B", -1), "B": ("B", 0),
+              "Db": ("D", -1), "Gb": ("G", -1), "G#": ("G", 1), "D#": ("D", 1), "A#": ("A", 1)}
 FIFTHS = {"C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5, "F#": 6, "F": -1, "Bb": -2, "Eb": -3, "Ab": -4,
-          "C#": 7}
+          "C#": 7, "Db": -5, "Gb": -6}
 
 
 def _key_fifths(key: str) -> int:
@@ -26,6 +27,7 @@ def _key_fifths(key: str) -> int:
     tonic, mode = parts[0], parts[1] if len(parts) > 1 else "major"
     if mode == "minor":
         rel = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+        tonic = {"Db": "C#", "Gb": "F#", "G#": "Ab", "D#": "Eb", "A#": "Bb"}.get(tonic, tonic)
         i = rel.index(tonic) if tonic in rel else 0
         tonic = rel[(i + 3) % 12]
     return FIFTHS.get(tonic, 0)

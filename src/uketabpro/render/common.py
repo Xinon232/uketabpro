@@ -122,6 +122,8 @@ def chord_shape(label: str, inst: Instrument, max_fret: int = 7) -> Optional[Tup
     """Find an easy fingering (fret per string, from string 4 to 1) for a chord label."""
     from ..analysis import CHORD_TYPES, ROOTS
 
+    label = {"Db": "C#", "Gb": "F#", "G#": "Ab", "D#": "Eb", "A#": "Bb"}.get(label[:2], label[:2]) + label[2:] \
+        if label[1:2] in ("b", "#") else label
     root = None
     for r in sorted(ROOTS, key=len, reverse=True):
         if label.startswith(r):

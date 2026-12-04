@@ -317,6 +317,23 @@ CHORD_TYPES = {
 ROOTS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 
 
+FLAT_KEYS = {("F", "major"), ("Bb", "major"), ("Eb", "major"), ("Ab", "major"), ("C#", "major"), ("F#", "major"),
+             ("D", "minor"), ("G", "minor"), ("C", "minor"), ("F", "minor"), ("Bb", "minor"), ("Eb", "minor")}
+SHARP_KEYS = {("G", "major"), ("D", "major"), ("A", "major"), ("E", "major"), ("B", "major"),
+              ("E", "minor"), ("B", "minor"), ("F#", "minor"), ("C#", "minor")}
+_TO_FLAT = {"C#": "Db", "F#": "Gb"}
+_TO_SHARP = {"Ab": "G#", "Eb": "D#", "Bb": "A#"}
+
+
+def spell(label: str, key: Tuple[str, str]) -> str:
+    """Write a chord or key root the way musicians do in that key (Db in flat keys, G# in sharp keys)."""
+    table = _TO_FLAT if key in FLAT_KEYS else _TO_SHARP if key in SHARP_KEYS else {}
+    for r in sorted(table, key=len, reverse=True):
+        if label.startswith(r):
+            return table[r] + label[len(r):]
+    return label
+
+
 def _templates(key: Optional[Tuple[str, str]] = None):
     labels, mats, prior = [], [], []
     diatonic = set()

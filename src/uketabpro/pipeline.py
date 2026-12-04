@@ -99,6 +99,10 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
                                   percussive=opts.percussive)
     progress(0.6)
     tonic, mode = extra["key"]
+    from .analysis import spell
+    for b in bars:          # Db major rather than C# major, Gb rather than F#, G# in E major ...
+        b.chords = [(sl, spell(lab, (tonic, mode))) for sl, lab in b.chords]
+    tonic = spell(tonic, (tonic, mode))
     title = opts.title or m.title
     if opts.clean_titles and not opts.title:
         title = songform.clean_title(title)
@@ -107,7 +111,7 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
                   arrangement=STYLES[opts.style].lower() if arranging else "")
     log(f"Key: {score.key}")
     if arranging and info["semis"]:
-        o = info["original_key"]
+        o = (spell(info["original_key"][0], info["original_key"]), info["original_key"][1])
         capo = (-info["semis"]) % 12
         tip = (f"To play along with the recording, put a capo on fret {capo}." if capo <= 5 else
                f"The recording sounds {12 - capo} semitone(s) lower than this arrangement.")

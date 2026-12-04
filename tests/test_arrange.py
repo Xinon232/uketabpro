@@ -119,3 +119,20 @@ def test_pipeline_any_music_mode(tmp_path, eb_song):
     assert "arrangement" in res.files["txt"].read_text()
     with pytest.raises(ValueError, match="mode"):
         transcribe(str(src), tmp_path / "out", Options(mode="piano"), log=lambda m: None)
+
+
+def test_chord_spelling_follows_the_key():
+    from uketabpro.analysis import spell
+    from uketabpro.render.common import chord_shape
+
+    assert spell("C#", ("C#", "major")) == "Db" and spell("F#m7", ("C#", "major")) == "Gbm7"
+    assert spell("Ab", ("E", "major")) == "G#" and spell("F#", ("D", "major")) == "F#"
+    assert chord_shape("Db", UKE) == chord_shape("C#", UKE)
+
+
+def test_easy_chords_win_for_a_capo_one_song():
+    # Db Fm Gb Ab (Brooklyn Baby, played as C Em F G with a capo on fret 1)
+    chords = ["Db"] * 30 + ["Fm"] * 20 + ["Gb"] * 25 + ["Ab"] * 15
+    chords = [c.replace("Db", "C#").replace("Gb", "F#") for c in chords]
+    semis, _ = AR.choose_transposition([], chords, UKE, "chords")
+    assert semis == -1

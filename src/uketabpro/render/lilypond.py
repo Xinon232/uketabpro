@@ -15,7 +15,8 @@ from .common import bar_spans, chord_shape, printed_layout, section_at, split_du
 
 LY_NAMES = ["c", "cis", "d", "ees", "e", "f", "fis", "g", "aes", "a", "bes", "b"]
 LY_ROOT = {"C": "c", "C#": "cis", "D": "d", "Eb": "ees", "E": "e", "F": "f", "F#": "fis", "G": "g",
-           "Ab": "aes", "A": "a", "Bb": "bes", "B": "b"}
+           "Ab": "aes", "A": "a", "Bb": "bes", "B": "b", "Db": "des", "Gb": "ges", "G#": "gis", "D#": "dis",
+           "A#": "ais"}
 LY_KIND = {"": "", "m": ":m", "7": ":7", "m7": ":m7", "maj7": ":maj7", "sus4": ":sus4"}
 DUR = {1: "16", 2: "8", 3: "8.", 4: "4", 6: "4.", 8: "2", 12: "2.", 16: "1"}
 LILYPOND_VERSION = "2.24.4"

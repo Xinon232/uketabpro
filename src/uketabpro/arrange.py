@@ -26,7 +26,8 @@ MEL_LO, MEL_HI = 55, 88      # where a lead melody (voice, lead instrument) usua
 
 # --------------------------------------------------------------------------- melody
 def extract_melody(act: Dict[str, np.ndarray], fps: float, lo: int = MEL_LO, hi: int = MEL_HI,
-                   jump_cost: float = 0.12, on_thresh: float = 0.25, min_margin: float = 0.08) -> List[RawNote]:
+                   jump_cost: float = 0.12, on_thresh: float = 0.25, min_margin: float = 0.08,
+                   change_cost: float = 1.0, min_note: float = 0.15) -> List[RawNote]:
     """Track the lead line through the note-activation matrix (Viterbi over pitch + silence).
 
     Prefers the highest strong voice (the melody usually sits on top), smooth motion and longer notes;
@@ -44,7 +45,7 @@ def extract_melody(act: Dict[str, np.ndarray], fps: float, lo: int = MEL_LO, hi:
     states = n_p + 1
     jump = jump_cost * np.abs(pitches[:, None] - pitches[None, :])
     trans = np.zeros((states, states))
-    trans[:n_p, :n_p] = -jump
+    trans[:n_p, :n_p] = -jump - change_cost * (1 - np.eye(n_p))   # every pitch change costs something
     trans[:n_p, n_p] = -1.0
     trans[n_p, :n_p] = -1.0
     score = np.concatenate([emit[0], [sil[0]]])
@@ -84,6 +85,8 @@ def extract_melody(act: Dict[str, np.ndarray], fps: float, lo: int = MEL_LO, hi:
                 notes.append(RawNote(a / fps, z / fps, int(pitches[s]), float(note[a:z, s].mean())))
                 margins.append(_lead_margin(act["note"], a, z, int(pitches[s])))
         f = g + 1
+    if min_note > 0:
+        notes, margins = _merge_fragments(notes, margins, min_note)
     # judge lead presence over stretches of notes, not single notes (a sung note can be masked for a moment)
     keep = []
     for i, x in enumerate(notes):
@@ -91,6 +94,34 @@ def extract_melody(act: Dict[str, np.ndarray], fps: float, lo: int = MEL_LO, hi:
         if np.median(near) >= min_margin:
             keep.append(x)
     return keep
+
+
+def _merge_fragments(notes: List[RawNote], margins: List[float], min_note: float):
+    """Absorb very short notes (slides and wobbles between sung notes) into a neighbour a step or two away."""
+    notes, margins = list(notes), list(margins)
+    changed = True
+    while changed:
+        changed = False
+        for i, x in enumerate(notes):
+            if x.end - x.start >= min_note:
+                continue
+            best = None
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(notes):
+                    y = notes[j]
+                    gap = x.start - y.end if j < i else y.start - x.end
+                    if gap < 0.06 and abs(y.pitch - x.pitch) <= 2:
+                        if best is None or (y.end - y.start) > (notes[best].end - notes[best].start):
+                            best = j
+            if best is not None:
+                y = notes[best]
+                notes[best] = RawNote(min(x.start, y.start), max(x.end, y.end), y.pitch, y.amp)
+            elif x.end - x.start >= 0.1:
+                continue                      # a short note on its own (a quick syllable) stays
+            del notes[i], margins[i]
+            changed = True
+            break
+    return notes, margins
 
 
 def _lead_margin(note_act: np.ndarray, a: int, z: int, pitch: int) -> float:
@@ -119,15 +150,41 @@ def accompaniment_chroma(act: Dict[str, np.ndarray], fps: float, melody: List[Ra
     return out / np.where(mx > 0, mx, 1)
 
 
+def quantize_eighths(notes: List[RawNote], grid, slots: int) -> Dict[Tuple[int, int], List[RawNote]]:
+    """Snap notes to the nearest 8th (as 16th-slot numbers). Sung rhythms are loose; 16ths would make the
+    sheet full of dotted values and ties that nobody sang on purpose."""
+    starts = np.array([t0 for t0, _ in grid])
+    out: Dict[Tuple[int, int], List[RawNote]] = {}
+    for x in notes:
+        b = int(np.searchsorted(starts, x.start + 1e-6) - 1)
+        if b < 0:
+            continue
+        t0, times = grid[b]
+        nxt = grid[b + 1][0] if b + 1 < len(grid) else t0 + (times[1] - times[0]) * slots
+        cand = list(times[::2]) + [nxt]
+        k = int(np.argmin([abs(x.start - c) for c in cand]))
+        bb, slot = (b + 1, 0) if k == len(cand) - 1 else (b, 2 * k)
+        if bb < len(grid):
+            out.setdefault((bb, slot), []).append(x)
+    return out
+
+
 # --------------------------------------------------------------------------- key / range for ukulele
 def _shape_cost(label: str, inst: Instrument) -> float:
+    """How hard a chord is to play: fingers needed, barres, stretches and high positions."""
     from .render.common import chord_shape
 
     shape = chord_shape(label, inst)
     if shape is None:
         return 6.0
     fretted = [f for f in shape if f > 0]
-    return (max(fretted) - min(fretted) if fretted else 0) + 0.3 * sum(shape) + (1.5 if fretted and min(fretted) > 3 else 0)
+    if not fretted:
+        return 0.0
+    lowest = min(fretted)
+    barre = fretted.count(lowest) >= 2 and len(fretted) == 4      # e.g. Bb 3211: index finger across
+    span = max(fretted) - lowest
+    return (0.6 * len(fretted) + 1.5 * barre + 1.5 * max(0, span - 2) + (1.5 if lowest > 3 else 0)
+            + 0.1 * sum(fretted))
 
 
 def transpose_label(label: str, semis: int) -> str:
@@ -138,12 +195,19 @@ def transpose_label(label: str, semis: int) -> str:
 
 
 def choose_transposition(melody: List[int], chords: List[str], inst: Instrument, style: str) -> Tuple[int, int]:
-    """Return (semitone shift of the key, extra octave shift of the melody) that suits the ukulele best."""
+    """Return (semitone shift of the key, extra octave shift of the melody) that suits the ukulele best.
+
+    `chords` has one entry per chord played, so the song's main chords weigh most. A few melody notes outside
+    the fretboard are acceptable (they are moved by an octave), most of the tune should fit.
+    """
+    from collections import Counter
+
     lo, hi = inst.lowest, min(inst.highest, max(p for _, p in inst.strings) + 12)
-    uniq = sorted(set(chords))
+    counts = Counter(chords)
+    total = max(1, sum(counts.values()))
     best, best_cost = (0, 0), 1e9
     for semis in range(-6, 7):
-        chord_cost = sum(_shape_cost(transpose_label(c, semis), inst) for c in uniq) / max(1, len(uniq))
+        chord_cost = sum(n * _shape_cost(transpose_label(c, semis), inst) for c, n in counts.items()) / total
         for octv in (-24, -12, 0, 12):
             if style == "chords":
                 range_cost = 0.0
@@ -155,8 +219,8 @@ def choose_transposition(melody: List[int], chords: List[str], inst: Instrument,
                     range_cost = 0.0
                 else:
                     out = sum(1 for p in ps if p < lo or p > hi) / len(ps)
-                    range_cost = 20 * out + 0.05 * abs(np.median(ps) - (lo + hi) / 2)
-            cost = chord_cost + range_cost + 0.15 * abs(semis)
+                    range_cost = 6 * out + 0.04 * abs(np.median(ps) - (lo + hi) / 2)
+            cost = chord_cost + range_cost + 0.1 * abs(semis)
             if cost < best_cost:
                 best, best_cost = (semis, octv), cost
     return best
@@ -274,9 +338,30 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "chordmelody", bea
     semis, octv = choose_transposition([x.pitch for x in mel], flat_labels, inst, style)
     new_key = (ROOTS[(ROOTS.index(key[0]) + semis) % 12], key[1])
     if semis:
-        log(f"  arranged in {new_key[0]} {new_key[1]} (original key {key[0]} {key[1]})")
+        from .analysis import spell
+        log(f"  arranged in {spell(new_key[0], new_key)} {new_key[1]} (original key {spell(key[0], key)} {key[1]})")
 
-    q_mel = quantize(mel, grid)
+    q_mel = quantize_eighths(mel, grid, slots)
+    # target pitch for every melody position, folded into a comfortable range, without octave slips
+    order = sorted(q_mel)
+    tops = {k: max(q_mel[k], key=lambda x: x.amp).pitch + semis + octv for k in order}
+    comfy_hi = min(inst.highest, max(p for _, p in inst.strings) + 10)   # up to about fret 10 on string 1
+    for k in order:
+        while tops[k] < inst.lowest:
+            tops[k] += 12
+        while tops[k] > comfy_hi:
+            tops[k] -= 12
+    seq = [tops[k] for k in order]
+    for i, k in enumerate(order):
+        near = seq[max(0, i - 4):i] + seq[i + 1:i + 5]
+        if not near:
+            continue
+        med = float(np.median(near))
+        p = tops[k]
+        for cand in (p - 12, p + 12):
+            if abs(cand - med) < abs(p - med) - 6 and inst.lowest <= cand <= comfy_hi:
+                p = cand
+        tops[k] = p
     bars: List[Bar] = []
     pattern = strum_pattern(onset_env, grid, slots)
     for b, (t0, times) in enumerate(grid):
@@ -303,12 +388,7 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "chordmelody", bea
                 group = q_mel.get((b, s), [])
                 if not group:
                     continue
-                top = max(group, key=lambda x: x.amp)
-                p = top.pitch + semis + octv
-                while p < inst.lowest:
-                    p += 12
-                while p > inst.highest:
-                    p -= 12
+                p = tops[(b, s)]
                 lab = chord_at(s)
                 if style == "chordmelody" and lab and (s % (slots // 2) == 0 or any(ls == s for ls, _ in labs)):
                     events.append(Event(slot=s, notes=melody_voicing(p, lab, inst)))
