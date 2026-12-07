@@ -86,11 +86,11 @@ class App:
         self.mode = tk.StringVar(value="ukulele")       # always starts at "Ukulele recording"
         ttk.Radiobutton(kind, text="Ukulele recording", value="ukulele", variable=self.mode,
                         command=self._mode_changed).grid(row=0, column=0, sticky="w")
-        ttk.Label(kind, text="writes down exactly what the ukulele plays", foreground="#666").grid(
+        ttk.Label(kind, text="a ukulele plays: the tab shows exactly what it plays", foreground="#666").grid(
             row=0, column=1, columnspan=2, sticky="w", padx=(10, 0))
         ttk.Radiobutton(kind, text="Any music", value="arrange", variable=self.mode,
                         command=self._mode_changed).grid(row=1, column=0, sticky="w")
-        ttk.Label(kind, text="band, piano, singer ... arranged for ukulele as", foreground="#666").grid(
+        ttk.Label(kind, text="band, piano, singer ...: a new ukulele version, as", foreground="#666").grid(
             row=1, column=1, sticky="w", padx=(10, 6))
         # the tuning is always the player's choice (used for both modes; never guessed from the recording)
         ttk.Label(kind, text="Ukulele tuning").grid(row=2, column=0, sticky="w", pady=(8, 0))
@@ -139,6 +139,8 @@ class App:
             box.grid(row=i, column=0, sticky="w")
             self.feature_boxes[name] = box
             ttk.Label(auto, text=hint, foreground="#666").grid(row=i, column=1, sticky="w", padx=(10, 0))
+        ttk.Button(auto, text="Reset to defaults", command=self.reset_defaults).grid(
+            row=len(FEATURES), column=0, columnspan=2, sticky="e", pady=(6, 0))
 
         bar = ttk.Frame(frm)
         bar.grid(row=7, column=0, columnspan=3, sticky="ew", pady=4)
@@ -177,6 +179,28 @@ class App:
             self.feature_boxes[name].configure(state="disabled" if arranging else "normal")
         self.go.configure(text="Make arrangement" if arranging else "Make tab")
 
+    def reset_defaults(self):
+        """Tuning, options, arrangement style and switches back to the presets (the save folder and LilyPond
+        location are kept)."""
+        from .config import Settings
+
+        d = Settings()
+        self.mode.set("ukulele")
+        self.inst.set(d.instrument)
+        self.style.set(self.style_names[d.arrange_style])
+        self.beats.set(str(d.beats_per_bar or "auto"))
+        self.sens.set(d.sensitivity)
+        self.title.set("")
+        self.tempo.set("")
+        for name, var in self.features.items():
+            var.set(bool(getattr(d, name)))
+        self._mode_changed()
+        s = self.settings
+        for f in ("instrument", "beats_per_bar", "sensitivity", "arrange_style", *self.features):
+            setattr(s, f, getattr(d, f))
+        save_settings(s)
+        self.write("Settings reset to the defaults.\n")
+
     def _style_key(self) -> str:
         for k, v in self.style_names.items():
             if v == self.style.get():
@@ -211,7 +235,7 @@ class App:
         text.pack(side="left", pady=8)
         tk.Label(text, text="UkeTabPro", bg=HEADER_BG, fg=HEADER_FG,
                  font=("TkDefaultFont", 20, "bold")).pack(anchor="w")
-        tk.Label(text, text="Ukulele tabs with rhythm from videos, audio files and YouTube links",
+        tk.Label(text, text="Tab what a ukulele plays, or turn any song into a ukulele arrangement",
                  bg=HEADER_BG, fg=HEADER_SUB).pack(anchor="w")
         tk.Label(bar, text=f"v{__version__}", bg=HEADER_BG, fg=HEADER_SUB).pack(side="right", anchor="s",
                                                                                 padx=12, pady=8)

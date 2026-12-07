@@ -1,5 +1,10 @@
 # UkeTabPro
 
+**Tab what a ukulele plays, or turn any song into a ukulele arrangement.**
+
+- **Ukulele recording:** someone plays the ukulele; you get a tab of exactly what they play.
+- **Any music:** a band, piano or singer; you get a new ukulele version of the song (tune + chords, in an easy key).
+
 Turn a ukulele video, an audio file or a YouTube link into a playable **tab with rhythm**: stems, beams,
 ties and rests under the fret numbers, chord names, strum arrows and tremolo marks.
 
@@ -7,7 +12,7 @@ It also **arranges any other music for ukulele** (a band, a piano, a singer): it
 chords, moves them to a key that is easy on the ukulele and writes a fingerstyle arrangement (tune on top
 of a picked accompaniment), a simple chord-melody, the melody alone, or chords with strumming.
 
-Runs on **Windows and Linux**, completely offline (only YouTube links need the internet). No account,
+Runs on **Windows, Linux and macOS** (Apple Silicon), completely offline (only YouTube links need the internet). No account,
 no API key, nothing is uploaded anywhere.
 
 ## What you get
@@ -39,7 +44,9 @@ uketabpro setup-lilypond
 
 (or click **Get LilyPond** in the window, or install it from [lilypond.org](https://lilypond.org/download.html)).
 
-Standalone builds that need no Python are produced by the CI workflow (see *Building*).
+Standalone builds that need no Python are produced by the CI workflow (see *Building*). The macOS app is not
+signed by Apple: the first time, right-click **UkeTabPro.app → Open** (or run
+`xattr -dr com.apple.quarantine UkeTabPro.app`).
 
 ## Use it
 
@@ -185,7 +192,8 @@ pip install . pyinstaller
 python scripts/build_app.py        # result: dist/UkeTabPro/
 ```
 
-Run it on the system you are building for (Windows builds on Windows, Linux on Linux). The GitHub
+Run it on the system you are building for (Windows builds on Windows, Linux on Linux, macOS on macOS;
+on macOS the result is `dist/UkeTabPro.app`). The GitHub
 Actions workflow in `.github/workflows/ci.yml` runs the tests on both systems on every push. The
 standalone apps (several hundred MB each) are built and uploaded when you start the workflow by hand
 (Actions → CI → Run workflow) or push a version tag such as `v0.2.0`.

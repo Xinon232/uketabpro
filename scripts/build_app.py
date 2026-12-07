@@ -4,6 +4,7 @@
     python scripts/build_app.py
 
 Output: dist/UkeTabPro/ (a folder with the UkeTabPro executable; zip it to share).
+On macOS also dist/UkeTabPro.app (double-click to open the window).
 LilyPond is not bundled (it is a separate GPL program); the app offers to download it on first use.
 """
 
@@ -49,6 +50,9 @@ def main() -> int:
     if platform.system() == "Windows":
         # one executable that opens the window when double-clicked and also works from a terminal
         cmd += ["--console"]
+    elif platform.system() == "Darwin":
+        # an .app bundle: opens the window from Finder; Contents/MacOS/UkeTabPro still takes commands
+        cmd += ["--windowed", "--osx-bundle-identifier", "io.github.uketabpro"]
     print(" ".join(cmd))
     return subprocess.call(cmd, cwd=ROOT)
 

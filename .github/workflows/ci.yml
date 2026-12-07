@@ -44,7 +44,7 @@ jobs:
           TAG="app-build-${{ github.run_number }}"
           gh release create "$TAG" --repo "${{ github.repository }}" --draft --target "${{ github.sha }}" \
             --title "UkeTabPro build ${{ github.run_number }}" \
-            --notes "Standalone builds of ${{ github.sha }}. Unzip and run UkeTabPro (UkeTabPro.exe on Windows)."
+            --notes "Standalone builds of ${{ github.sha }}. Unzip and run UkeTabPro (UkeTabPro.exe on Windows, UkeTabPro.app on macOS)."
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   build:
@@ -58,7 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         # Linux is built on an older Ubuntu so the app also runs on older distributions (glibc 2.35+)
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, windows-latest, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +72,9 @@ jobs:
       - name: Smoke test the built app
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then APP=dist/UkeTabPro/UkeTabPro.exe; else APP=dist/UkeTabPro/UkeTabPro; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then APP=dist/UkeTabPro/UkeTabPro.exe
+          elif [ "$RUNNER_OS" = "macOS" ]; then APP=dist/UkeTabPro.app/Contents/MacOS/UkeTabPro
+          else APP=dist/UkeTabPro/UkeTabPro; fi
           "$APP" --version
           "$APP" doctor || true
       - name: Zip
@@ -81,6 +83,8 @@ jobs:
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "../UkeTabPro-${RUNNER_OS}.zip" UkeTabPro > /dev/null
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --keepParent UkeTabPro.app "../UkeTabPro-${RUNNER_OS}.zip"   # keeps links and signature
           else
             zip -qr "../UkeTabPro-${RUNNER_OS}.zip" UkeTabPro
           fi

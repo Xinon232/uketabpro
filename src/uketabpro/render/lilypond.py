@@ -281,6 +281,8 @@ def find_lilypond(configured: Optional[str] = None) -> Optional[str]:
     if exe:
         return exe
     patterns = [str(_data_dir() / "lilypond" / "*" / "bin" / "lilypond*")]
+    if platform.system() == "Darwin":     # apps opened from Finder do not see the Homebrew PATH
+        patterns += ["/opt/homebrew/bin/lilypond", "/usr/local/bin/lilypond"]
     if platform.system() == "Windows":
         for base in filter(None, [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
                                   os.environ.get("LOCALAPPDATA")]):
@@ -295,7 +297,7 @@ def find_lilypond(configured: Optional[str] = None) -> Optional[str]:
 
 
 def install_lilypond(log: Callable[[str], None] = print) -> str:
-    """Download the official portable LilyPond build into the user data folder (Windows/Linux x86-64)."""
+    """Download the official portable LilyPond build into the user data folder (Windows/Linux/macOS x86-64)."""
     import tarfile
     import urllib.request
     import zipfile
@@ -306,8 +308,10 @@ def install_lilypond(log: Callable[[str], None] = print) -> str:
         name = f"lilypond-{LILYPOND_VERSION}-mingw-x86_64.zip"
     elif system == "Linux":
         name = f"lilypond-{LILYPOND_VERSION}-linux-x86_64.tar.gz"
+    elif system == "Darwin":      # Intel build; runs on Apple Silicon through Rosetta
+        name = f"lilypond-{LILYPOND_VERSION}-darwin-x86_64.tar.gz"
     else:
-        raise RuntimeError("Automatic LilyPond install is only available for Windows and Linux. "
+        raise RuntimeError("Automatic LilyPond install is only available for Windows, Linux and macOS. "
                            "Get it from https://lilypond.org/download.html")
     target = _data_dir() / "lilypond"
     target.mkdir(parents=True, exist_ok=True)

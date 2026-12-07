@@ -144,7 +144,7 @@ def _cmd_config(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="uketabpro", description="Ukulele tabs with rhythm from videos, audio and YouTube links.")
+    p = argparse.ArgumentParser(prog="uketabpro", description="Tab what a ukulele plays, or turn any song into a ukulele arrangement (from videos, audio files and YouTube links).")
     p.add_argument("--version", action="version", version=f"uketabpro {__version__}")
     sub = p.add_subparsers(dest="cmd")
 
