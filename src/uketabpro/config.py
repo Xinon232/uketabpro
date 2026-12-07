@@ -22,6 +22,7 @@ class Settings:
     repeat_voting: bool = True      # fix notes by comparing passages that are played several times
     clean_titles: bool = True       # tidy video titles ("... (Ukulele Cover)" -> song name)
     percussive: bool = True         # write chucks (muted strums, X) and knocks (taps on the body)
+    legato: bool = True             # write hammer-ons and pull-offs (notes not picked again)
     arrange_style: str = "fingerstyle"  # style for "Any music" (the mode itself always starts at "Ukulele recording")
     output_dir: str = ""
     lilypond_path: str = ""

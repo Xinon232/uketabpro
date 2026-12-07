@@ -34,6 +34,7 @@ def _cmd_tab(args) -> int:
         repeat_voting=s.repeat_voting and not args.no_voting,
         clean_titles=s.clean_titles and not args.no_title_cleanup,
         percussive=s.percussive and not args.no_percussive,
+        legato=s.legato and not args.no_legato,
         lilypond_path=s.lilypond_path or None,
         formats=formats,
         title=args.title,
@@ -175,6 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not fix notes by comparing passages that are played several times")
     f.add_argument("--no-title-cleanup", action="store_true", help="keep the video title as it is")
     f.add_argument("--no-percussive", action="store_true", help="do not write chucks (X) and knocks")
+    f.add_argument("--no-legato", action="store_true", help="do not write hammer-ons and pull-offs")
     t.add_argument("--no-llm", action="store_true", help=argparse.SUPPRESS)  # old option, AI review removed
     t.set_defaults(func=_cmd_tab)
 

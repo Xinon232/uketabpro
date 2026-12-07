@@ -116,6 +116,7 @@ class Score:
     notes: List[str] = field(default_factory=list)  # remarks printed on the sheet
     source: str = ""
     arrangement: str = ""         # "" = transcription of a ukulele recording, else the arrangement style
+    swing: bool = False           # 8th notes are played long-short
 
     @property
     def slots_per_bar(self) -> int:
@@ -143,4 +144,4 @@ class Score:
                      sections=[Section(**s) for s in d.get("sections", [])],
                      repeats=[Repeat(**r) for r in d.get("repeats", [])],
                      notes=d.get("notes", []), source=d.get("source", ""),
-                     arrangement=d.get("arrangement", ""))
+                     arrangement=d.get("arrangement", ""), swing=d.get("swing", False))

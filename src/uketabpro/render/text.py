@@ -21,7 +21,8 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
     slots = score.slots_per_bar
     labels = [lab for lab, _ in inst.strings][::-1]  # top line = string 1
     lines: List[str] = [score.title, inst.name + (f" - arrangement: {score.arrangement}" if score.arrangement else ""),
-                        f"Key: {score.key}   Tempo: {round(score.tempo)} BPM   Time: {score.beats_per_bar}/4", "",
+                        f"Key: {score.key}   Tempo: {round(score.tempo)} BPM   Time: {score.beats_per_bar}/4"
+                        + ("   Swing (8ths long-short)" if score.swing else ""), "",
                         "Legend: numbers = frets, x = chuck (muted strum), k = knock (tap on the body), ~ = tremolo,",
                         "        > = accent, d/u = strum down/up, h = hammer-on, p = pull-off, / = slide,",
                         "        |: ... :|xN = play N times. Each column group is one 16th note.", ""]

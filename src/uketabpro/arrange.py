@@ -18,6 +18,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from .analysis import (CHORD_TYPES, HOP, ROOTS, RawNote, beat_grid, build_bars, detect_key, detect_notes,
+                       detect_swing, swing_grid,
                        find_downbeats, label_chords, quantize, refine_key)
 from .media import SAMPLE_RATE
 from .model import STYLES, Bar, Event, Instrument, Note
@@ -353,8 +354,12 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
     onset_env = librosa.onset.onset_strength(y=audio, sr=SAMPLE_RATE, hop_length=HOP)
     chroma = librosa.feature.chroma_cqt(y=audio, sr=SAMPLE_RATE, hop_length=HOP)
     found = {}
+    swing = False
     for bpb in ((4, 3) if not beats_per_bar else (beats_per_bar,)):
         e8, tq = beat_grid(audio, onset_env, notes, tempo_hint, chroma, bpb)
+        if detect_swing(notes, tq):
+            swing = True
+            e8 = swing_grid(e8, onset_env, tq)
         db, strength = find_downbeats(e8, chroma, onset_env, notes, bpb * 2, with_strength=True)
         found[bpb] = (strength, e8, tq, db)
     if not beats_per_bar:
@@ -508,5 +513,5 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
     log(f"  {len(bars)} bars")
     info = {"key": new_key, "original_key": key, "semis": semis, "octave": octv, "tempo": tempo,
             "beats_per_bar": beats_per_bar, "melody": mel, "grid": grid, "chroma": chroma, "onset_env": onset_env,
-            "activations": act, "act_fps": fps, "chords_original": chords}
+            "activations": act, "act_fps": fps, "chords_original": chords, "swing": swing}
     return bars, info

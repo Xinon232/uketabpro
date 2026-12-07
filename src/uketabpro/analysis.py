@@ -138,6 +138,65 @@ def beat_grid(audio: np.ndarray, onset_env: np.ndarray, notes: Optional[List[Raw
     return eighths, quarter
 
 
+def detect_swing(notes: List[RawNote], tempo: float, min_pairs: int = 10, min_ratio: float = 1.5) -> bool:
+    """Swing: pairs of 8th notes played long-short (about 2:1) instead of evenly.
+
+    Looks at consecutive gaps between note onsets that together fill one beat; this does not depend on where
+    the beat tracker put the beats (in swung music it often lands on the off-beats). Measured: a swung
+    recording (Addams Family) 40 swung pairs to 7 even ones; straight songs at most 0.16 swung per even pair.
+    """
+    P = 60.0 / tempo
+    ons: List[float] = []
+    for t in sorted(x.start for x in notes):
+        if not ons or t - ons[-1] > 0.05:
+            ons.append(t)
+    if len(ons) < 4:
+        return False
+    ioi = np.diff(ons)
+    even = swung = 0
+    for a, b in zip(ioi, ioi[1:]):
+        if abs(a + b - P) < 0.12 * P:
+            dev = abs(a / (a + b) - 0.5)
+            even += dev < 0.06
+            swung += 0.11 < dev < 0.24
+    return swung >= min_pairs and swung >= min_ratio * max(1, even)
+
+
+def swing_grid(eighths: np.ndarray, onset_env: np.ndarray, tempo: float, ratio: float = 2 / 3) -> np.ndarray:
+    """Rebuild the 8th grid for swung music: beats where the attacks are, off-beats at `ratio` of the beat.
+
+    The even 8th grid of the beat tracker cannot follow swung music, so the beats are tracked again on an
+    onset curve that rewards a beat followed by an attack two thirds of a beat later.
+    """
+    import librosa
+
+    P = 60.0 / tempo
+    lag = int(round(ratio * P * SAMPLE_RATE / HOP))
+    env = onset_env / (np.percentile(onset_env, 99) + 1e-9)
+    shifted = np.concatenate([env[lag:], np.zeros(lag)])
+    swing_env = env + 0.7 * shifted
+    _, beats = librosa.beat.beat_track(onset_envelope=swing_env, sr=SAMPLE_RATE, hop_length=HOP, bpm=tempo,
+                                       tightness=100, trim=False, units="time")
+    beats = np.asarray(beats, dtype=float)
+    if len(beats) < 4:
+        return eighths
+    # fill gaps where the tracker skipped beats
+    full = [beats[0]]
+    for b in beats[1:]:
+        while b - full[-1] > 1.5 * P:
+            full.append(full[-1] + P)
+        full.append(b)
+    while full[0] - P >= 0:
+        full.insert(0, full[0] - P)
+    beats = np.array(full)
+    gaps = np.diff(beats)
+    off = beats[:-1] + ratio * gaps
+    out = np.empty(len(beats) + len(off))
+    out[0::2] = beats
+    out[1::2] = off
+    return out
+
+
 def _segment_mean(mat: np.ndarray, t0: float, t1: float) -> np.ndarray:
     a = int(t0 * SAMPLE_RATE / HOP)
     b = max(a + 1, int(t1 * SAMPLE_RATE / HOP))
@@ -248,6 +307,95 @@ def build_bars(eighths: np.ndarray, downbeats: List[int], eighths_per_bar: int, 
         if t1 >= duration:
             break
     return bars
+
+
+
+def detect_legato(audio: np.ndarray, notes: List[RawNote], act: Dict, fps: float, onset_env: np.ndarray,
+                  inst: Instrument) -> Dict[int, int]:
+    """Hammer-ons and pull-offs: notes sounded by the fretting hand, not picked.
+
+    Returns {id(target note): source pitch}. A legato note follows the previous note closely (1-4 semitones,
+    nothing played in between, the previous note still ringing) and starts with a much weaker attack: both
+    the spectral flux and the high-frequency picking noise (> 2.5 kHz) are under 0.6x the median of similar
+    note pairs. Pairs of two open-string pitches are string crossings, not legato. Measured: Addams Family
+    cover 12 of 15 hammer-ons/pull-offs found, 2 false; Hey Jude (strummed and picked) 4 false in 1341 notes.
+    """
+    import librosa
+
+    S = np.abs(librosa.stft(audio, n_fft=1024, hop_length=HOP))
+    freqs = librosa.fft_frequencies(sr=SAMPLE_RATE, n_fft=1024)
+    hf = np.log1p(S[freqs > 2500].sum(0))
+    hf_flux = np.maximum(0, np.diff(hf, prepend=hf[:1]))
+    opens = {p for _, p in inst.strings}
+    ns = sorted(notes, key=lambda n: n.start)
+    starts = np.array([x.start for x in ns])
+    rows = []
+    for i, x in enumerate(ns):
+        prev = [p for p in ns[max(0, i - 12):i] if 0.08 < x.start - p.start < 0.4
+                and 1 <= abs(p.pitch - x.pitch) <= 4]
+        if not prev:
+            continue
+        p = prev[-1]
+        # nothing else played between the two notes, nor together with the second one
+        between = (starts > p.start + 0.04) & (starts < x.start - 0.04)
+        together = np.abs(starts - x.start) < 0.05
+        if between.any() or together.sum() > 1:
+            continue
+        if p.pitch in opens and x.pitch in opens:
+            continue
+        f = int(x.start * SAMPLE_RATE / HOP)
+        e = float(onset_env[max(0, f - 1):f + 3].max(initial=0))
+        h = float(hf_flux[max(0, f - 1):f + 3].max(initial=0))
+        a = int(x.start * fps)
+        ringing = float(act["note"][max(0, a - 3):a, p.pitch - 21].mean()) if a > 0 else 0.0
+        rows.append((x, p.pitch, e, h, ringing))
+    if len(rows) < 6:
+        return {}
+    env_med = float(np.median([r[2] for r in rows]))
+    hf_med = float(np.median([r[3] for r in rows]))
+    return {id(x): src for x, src, e, h, ringing in rows
+            if e < 0.6 * env_med and h < 0.6 * hf_med and ringing > 0.3}
+
+
+def apply_legato(bars: List[Bar], inst: Instrument) -> int:
+    """After fretting: write the marked hammer-ons/pull-offs where both notes can be played on one string
+    (moving the notes onto that string when needed). Returns how many were written."""
+    order = [e for b in bars for e in sorted(b.events, key=lambda e: e.slot)]
+    count = 0
+    for a, b in zip(order, order[1:]):
+        src = getattr(b, "_legato_src", None)
+        if src is None:
+            continue
+        b.tech = None
+        if len(b.notes) != 1 or not a.notes or a.perc:
+            continue
+        tgt = b.notes[0]
+        srcs = [n for n in a.notes if n.pitch == src]
+        if not srcs:
+            continue
+        sn = srcs[0]
+        best = None
+        for s, (_, op) in enumerate(inst.strings):
+            f1, f2 = sn.pitch - op, tgt.pitch - op
+            if not (0 <= f1 <= inst.max_fret and 0 <= f2 <= inst.max_fret) or abs(f2 - f1) > 4:
+                continue
+            if len(a.notes) > 1 and sn.string != s:
+                continue                      # keep the chord as fingered; only its note's own string works
+            if len(a.notes) > 1 and any(n.string == s for n in a.notes if n is not sn):
+                continue
+            cost = (s != tgt.string) + (s != sn.string) + 0.05 * max(f1, f2)
+            if best is None or cost < best[0]:
+                best = (cost, s, f1, f2)
+        if best is None:
+            continue
+        _, s, f1, f2 = best
+        sn.string, sn.fret, tgt.string, tgt.fret = s, f1, s, f2
+        b.tech = "h" if tgt.pitch > sn.pitch else "p"
+        count += 1
+    for e in order:
+        if hasattr(e, "_legato_src"):
+            del e._legato_src
+    return count
 
 
 def quantize(notes: List[RawNote], bar_grid: List[Tuple[float, np.ndarray]]) -> Dict[Tuple[int, int], List[RawNote]]:
@@ -712,7 +860,8 @@ def add_percussive_events(bars: List[List[Event]], hits: List[Tuple[float, str]]
 
 # --------------------------------------------------------------------------- full analysis
 def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_hint: Optional[float] = None,
-            sensitivity: float = 0.5, log: Callable[[str], None] = print, percussive: bool = True) -> Tuple[Analysis, List[Bar], Dict]:
+            sensitivity: float = 0.5, log: Callable[[str], None] = print, percussive: bool = True,
+            legato: bool = True) -> Tuple[Analysis, List[Bar], Dict]:
     import librosa
 
     log("Detecting notes (Basic Pitch model) ...")
@@ -727,10 +876,16 @@ def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_h
     # Time signature: keep the one whose bar lines line up best with bass notes, chord changes and the
     # first note (when the user did not set it).
     found = {}
+    swing = False
     for bpb in ((4, 3) if not beats_per_bar else (beats_per_bar,)):
         e8, tq = beat_grid(audio, onset_env, notes, tempo_hint, chroma, bpb)
+        if detect_swing(notes, tq):
+            swing = True
+            e8 = swing_grid(e8, onset_env, tq)
         db, strength = find_downbeats(e8, chroma, onset_env, notes, bpb * 2, with_strength=True)
         found[bpb] = (strength, e8, tq, db)
+    if swing:
+        log("  swing feel (8th notes played long-short)")
     if not beats_per_bar:
         beats_per_bar = 3 if found[3][0] > found[4][0] + 0.3 else 4
         log(f"  time signature {beats_per_bar}/4 (detected)")
@@ -768,6 +923,14 @@ def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_h
         if kinds:
             log(f"  {kinds.get('chuck', 0)} chuck(s), {kinds.get('knock', 0)} knock(s)")
     detect_rests(ev_bars, q, grid, slots)
+    if legato:
+        marks = detect_legato(audio, notes, act, fps, onset_env, inst)
+        for (b, sl), group in q.items():
+            src = [marks[id(x)] for x in group if id(x) in marks]
+            if src and b < len(ev_bars):
+                for ev in ev_bars[b]:
+                    if ev.slot == sl and len(ev.notes) == 1:
+                        ev._legato_src = src[0]       # checked against the frets in apply_legato()
 
     bars = []
     for b, ((t0, times), evs) in enumerate(zip(grid, ev_bars)):
@@ -780,4 +943,5 @@ def analyze(audio: np.ndarray, inst: Instrument, beats_per_bar: int = 0, tempo_h
 
     analysis = Analysis(notes=notes, activations=act, act_fps=fps, chroma=chroma, onset_env=onset_env,
                         eighths=eighths, tempo=tempo, downbeats=downbeats)
-    return analysis, bars, {"grid": grid, "quantized": q, "key": key, "beats_per_bar": beats_per_bar}
+    return analysis, bars, {"grid": grid, "quantized": q, "key": key, "beats_per_bar": beats_per_bar,
+                            "swing": swing}

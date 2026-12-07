@@ -77,6 +77,10 @@ def to_musicxml(score: Score) -> str:
             out.append(f'<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
                        f'<per-minute>{int(round(score.tempo))}</per-minute></metronome></direction-type>'
                        f'<sound tempo="{int(round(score.tempo))}"/></direction>')
+            if score.swing:
+                out.append('<direction placement="above"><direction-type><words>Swing</words></direction-type>'
+                           '<sound><swing><first>2</first><second>1</second><swing-type>eighth</swing-type>'
+                           '</swing></sound></direction>')
         if pending_repeat_start:
             out.append('<barline location="left"><bar-style>heavy-light</bar-style><repeat direction="forward"/></barline>')
             pending_repeat_start = None

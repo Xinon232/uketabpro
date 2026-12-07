@@ -21,8 +21,10 @@ FEATURES = [
     ("repeat_voting", "Fix notes using repeated parts",
      "compares every repetition of a passage to remove stray notes and add missed ones"),
     ("percussive", "Chucks and knocks", "muted strums are written as X, taps on the body as knocks"),
+    ("legato", "Hammer-ons and pull-offs", "notes sounded by the fretting hand alone are marked H / P"),
     ("clean_titles", "Tidy video titles", 'turns "Song (Ukulele Cover)" into "Song"'),
 ]
+TUNINGS = [("ukulele", "High G (gCEA)"), ("ukulele-lowg", "Low G (GCEA)"), ("baritone", "Baritone (DGBE)")]
 ASSETS = Path(__file__).resolve().parent / "assets"
 HEADER_BG = "#4a2b14"     # dark wood, matches the icon
 HEADER_FG = "#f6e7c8"     # cream
@@ -90,6 +92,15 @@ class App:
                         command=self._mode_changed).grid(row=1, column=0, sticky="w")
         ttk.Label(kind, text="band, piano, singer ... arranged for ukulele as", foreground="#666").grid(
             row=1, column=1, sticky="w", padx=(10, 6))
+        # the tuning is always the player's choice (used for both modes; never guessed from the recording)
+        ttk.Label(kind, text="Ukulele tuning").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        tun = ttk.Frame(kind)
+        tun.grid(row=2, column=1, columnspan=2, sticky="w", padx=(10, 0), pady=(8, 0))
+        inst = self.settings.instrument if self.settings.instrument in INSTRUMENTS else "ukulele"
+        self.inst = tk.StringVar(value=inst)
+        for i, (key, text) in enumerate(TUNINGS):
+            ttk.Radiobutton(tun, text=text, value=key, variable=self.inst).grid(row=0, column=i, sticky="w",
+                                                                              padx=(0, 12))
         from .model import STYLES
 
         self.style_names = STYLES
@@ -102,14 +113,10 @@ class App:
         opts = ttk.LabelFrame(frm, text="Options", padding=8)
         opts.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
         opts.columnconfigure(3, weight=1)
-        ttk.Label(opts, text="Tuning").grid(row=0, column=0, sticky="w")
-        self.inst = tk.StringVar(value=self.settings.instrument)
-        ttk.Combobox(opts, textvariable=self.inst, values=list(INSTRUMENTS), state="readonly", width=14).grid(
-            row=0, column=1, sticky="w", padx=6)
-        ttk.Label(opts, text="Beats per bar").grid(row=0, column=2, sticky="e")
+        ttk.Label(opts, text="Beats per bar").grid(row=0, column=0, sticky="w")
         self.beats = tk.StringVar(value=str(self.settings.beats_per_bar or "auto"))
         ttk.Combobox(opts, textvariable=self.beats, values=["auto", "2", "3", "4", "6"], state="readonly",
-                     width=5).grid(row=0, column=3, sticky="w", padx=6)
+                     width=5).grid(row=0, column=1, sticky="w", padx=6)
         ttk.Label(opts, text="Title (optional)").grid(row=1, column=0, sticky="w")
         self.title = tk.StringVar()
         ttk.Entry(opts, textvariable=self.title).grid(row=1, column=1, sticky="ew", padx=6, pady=3)
@@ -166,7 +173,7 @@ class App:
         arranging = self.mode.get() == "arrange"
         self.style_box.configure(state="readonly" if arranging else "disabled")
         # these only apply to ukulele recordings
-        for name in ("repeat_voting", "percussive"):
+        for name in ("repeat_voting", "percussive", "legato"):
             self.feature_boxes[name].configure(state="disabled" if arranging else "normal")
         self.go.configure(text="Make arrangement" if arranging else "Make tab")
 
@@ -273,7 +280,7 @@ class App:
         opts = Options(instrument=s.instrument, mode=self.mode.get(), style=s.arrange_style,
                        beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
                        find_repeats=s.find_repeats, label_sections=s.label_sections,
-                       repeat_voting=s.repeat_voting, clean_titles=s.clean_titles, percussive=s.percussive,
+                       repeat_voting=s.repeat_voting, clean_titles=s.clean_titles, percussive=s.percussive, legato=s.legato,
                        lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,
                        tempo_hint=self._tempo_hint())
         self.go.configure(state="disabled")

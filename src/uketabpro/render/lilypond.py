@@ -194,6 +194,8 @@ def to_lilypond(score: Score) -> str:
             "(finger-code . none) (dot-radius . 0.38))) \\override #'(size . 1.4)\n  \\fill-line { %s }\n"
             % (n_str, " ".join(diagrams)))
     legend_extra = []
+    if score.swing:
+        legend_extra.append("Swing: play pairs of 8th notes long-short (like a triplet quarter + 8th).")
     if any(e.tech for b in score.bars for e in b.events):
         legend_extra.append("H = hammer-on, P = pull-off (sound the second note with the fretting finger, "
                             "don't pick it). Line between frets = slide.")
@@ -227,7 +229,7 @@ def to_lilypond(score: Score) -> str:
 music = {{
   {key_cmd}
   \time {score.beats_per_bar}/4
-  \tempo 4 = {int(round(score.tempo))}
+  \tempo {'"Swing" ' if score.swing else ''}4 = {int(round(score.tempo))}
   \override TrillSpanner.bound-details.left.text = \markup \bold \italic "trem."
   \set Timing.beamExceptions = #'()
   \set Timing.baseMoment = #(ly:make-moment 1/4)

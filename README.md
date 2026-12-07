@@ -77,6 +77,14 @@ In test songs with drums, bass, piano and a sung melody (4 songs, 4 keys, 3/4 an
 right in 60 of 60 bars, and 79-100% of the melody notes were found (the rest are mostly repeated notes
 that run together). Real band recordings with loud guitars, backing vocals or effects will be less accurate.
 
+**Tuning:** choose *High G* (gCEA, re-entrant: the G string is higher than the C string), *Low G* (GCEA) or
+*Baritone* (DGBE) in the window. The app never guesses the tuning from the recording; the choice decides which
+strings and frets the tab uses, in both modes (for "Any music" a low G string gives the arrangement deeper bass notes).
+
+**Swing:** when 8th notes are played long-short (as in the Addams Family theme), the tab says *Swing* next to the
+tempo and the notes are written as straight 8ths (the usual way to write swung music); MusicXML files carry the swing
+ratio, so notation programs play them back swung.
+
 **Automatic clean-up** (switches in the window; the preset is recommended):
 
 | Switch | Default | What it does |
@@ -84,6 +92,7 @@ that run together). Real band recordings with loud guitars, backing vocals or ef
 | Use repeat signs | on | Passages played (nearly) the same several times in a row are written once with repeat signs. |
 | Fix notes using repeated parts | on | Compares every repetition of a passage: quiet notes that only some repetitions have are removed as detection errors, notes most repetitions have but one missed are added back when the audio shows them. |
 | Chucks and knocks | on | Muted strums ("chucks") are written as an X on every string, taps on the body as "knock". Found 15 of 17 chucks in a published Addams Family tab, and none in songs without them. |
+| Hammer-ons and pull-offs | on | Notes sounded by the fretting hand alone (a much weaker attack than a picked note, right after a note 1-4 semitones away on the same string) are written H / P and slurred. Found 12 of 15 in an Addams Family cover; 2 false marks in a 69-bar strummed and picked Hey Jude. |
 | Tidy video titles | on | "Hey Jude (Beatles Ukulele Cover)" becomes "Hey Jude (Beatles)". |
 | Mark sections (experimental) | off | Labels sections A, B, C... with playing hints (fingerpicked / strummed / tremolo). Useful, but the boundaries are not always where a musician would put them. |
 
@@ -99,7 +108,7 @@ uketabpro tab band.mp3 --mode arrange            # any music: fingerstyle arrang
 uketabpro tab band.mp3 --mode arrange --style chords   # or: chordmelody, melody
 ```
 
-Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-title-cleanup`,
+Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-legato`, `--no-title-cleanup`,
 `--sections` (turn on section labels).
 
 Other:

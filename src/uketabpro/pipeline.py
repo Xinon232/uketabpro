@@ -36,6 +36,7 @@ class Options:
     repeat_voting: bool = True
     clean_titles: bool = True
     percussive: bool = True
+    legato: bool = True             # hammer-ons / pull-offs in ukulele recordings
     lilypond_path: Optional[str] = None
     formats: List[str] = field(default_factory=lambda: ["pdf", "musicxml", "txt", "json"])
     title: Optional[str] = None
@@ -93,10 +94,11 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
         an = Analysis(notes=info["melody"], activations=info["activations"], act_fps=info["act_fps"],
                       chroma=info["chroma"], onset_env=info["onset_env"], eighths=None, tempo=info["tempo"],
                       downbeats=[])
-        extra = {"grid": info["grid"], "key": info["key"], "beats_per_bar": info["beats_per_bar"]}
+        extra = {"grid": info["grid"], "key": info["key"], "beats_per_bar": info["beats_per_bar"],
+                 "swing": info["swing"]}
     else:
         an, bars, extra = analyze(m.audio, inst, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log,
-                                  percussive=opts.percussive)
+                                  percussive=opts.percussive, legato=opts.legato)
     progress(0.6)
     tonic, mode = extra["key"]
     from .analysis import spell
@@ -108,7 +110,8 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
         title = songform.clean_title(title)
     score = Score(title=title, instrument_key=opts.instrument, tempo=an.tempo,
                   beats_per_bar=extra["beats_per_bar"], key=f"{tonic} {mode}", bars=bars, source=m.source,
-                  arrangement=STYLES[opts.style].split(" (")[0].lower() if arranging else "")
+                  arrangement=STYLES[opts.style].split(" (")[0].lower() if arranging else "",
+                  swing=bool(extra.get("swing")))
     log(f"Key: {score.key}")
     if arranging and info["semis"]:
         o = (spell(info["original_key"][0], info["original_key"]), info["original_key"][1])
@@ -130,6 +133,11 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
 
     log("Choosing strings and frets ...")
     assign_frets(score.bars, inst)
+    if not arranging and opts.legato:
+        from .analysis import apply_legato
+        n_leg = apply_legato(score.bars, inst)
+        if n_leg:
+            log(f"  {n_leg} hammer-on(s)/pull-off(s)")
     if not arranging:      # arrangements set their own strum marks
         detect_strums_and_accents([b.events for b in score.bars], extra["quantized"], an.onset_env, extra["grid"])
     if form is not None and opts.label_sections:
