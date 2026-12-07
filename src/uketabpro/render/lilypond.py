@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 from ..model import Score
-from .common import bar_spans, chord_shape, printed_layout, section_at, split_duration
+from .common import bar_spans, chord_shape, printed_layout, section_at, split_duration, technique_links
 
 LY_NAMES = ["c", "cis", "d", "ees", "e", "f", "fis", "g", "aes", "a", "bes", "b"]
 LY_ROOT = {"C": "c", "C#": "cis", "D": "d", "Eb": "ees", "E": "e", "F": "f", "F#": "fis", "G": "g",
@@ -73,6 +73,7 @@ def to_lilypond(score: Score) -> str:
     order = [e for kind, val in layout if kind == "bar" for e in sorted(score.bars[val].events, key=lambda e: e.slot)]
     last_plain = max((k for k, e in enumerate(order) if not e.tremolo), default=-1)
     no_span = {id(e) for k, e in enumerate(order) if k > last_plain}
+    tech_start, tech_stop = technique_links(score)
     for kind, val in layout:
         if kind == "repeat_start":
             music.append(f"\\repeat volta {val} {{")
@@ -118,6 +119,14 @@ def to_lilypond(score: Score) -> str:
                 t = _chord_tok(ev, n_str, DUR[d])
                 first_seg = j == 0 and not sp.tie_in
                 if first_seg:
+                    if id(ev) in tech_stop and tech_stop[id(ev)] in ("h", "p"):
+                        t += ")"
+                    if id(ev) in tech_start:
+                        kind_t = tech_start[id(ev)]
+                        if kind_t == "sl":
+                            t += "\\glissando"
+                        else:
+                            t += '(^\\markup \\tiny "%s"' % ("H" if kind_t == "h" else "P")
                     if ev.accent:
                         t += "->"
                     if ev.strum:
@@ -184,7 +193,11 @@ def to_lilypond(score: Score) -> str:
             "\\markup \\override #'(fret-diagram-details . ((string-count . %d) (fret-count . 5) "
             "(finger-code . none) (dot-radius . 0.38))) \\override #'(size . 1.4)\n  \\fill-line { %s }\n"
             % (n_str, " ".join(diagrams)))
-    remarks = "".join(f'\\markup \\fill-line {{ \\small "{_esc(r)}" }}\n' for r in score.notes)
+    legend_extra = []
+    if any(e.tech for b in score.bars for e in b.events):
+        legend_extra.append("H = hammer-on, P = pull-off (sound the second note with the fretting finger, "
+                            "don't pick it). Line between frets = slide.")
+    remarks = "".join(f'\\markup \\fill-line {{ \\small "{_esc(r)}" }}\n' for r in legend_extra + score.notes)
 
     return rf'''\version "2.24.0"
 #(set-global-staff-size 19)

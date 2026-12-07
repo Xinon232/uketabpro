@@ -72,6 +72,8 @@ class Event:
     accent: bool = False
     rest_after: Optional[int] = None  # slot where a rest starts (sound stops) before the next event
     perc: Optional[str] = None    # "chuck" (muted strum, written X) / "knock" (tap on the body); no notes
+    tech: Optional[str] = None    # how the top note is reached from the previous note on the same string:
+                                  # "h" hammer-on, "p" pull-off, "sl" slide (not picked again)
 
     def pitches(self) -> List[int]:
         return sorted(n.pitch for n in self.notes)
@@ -132,7 +134,7 @@ class Score:
         for b in d["bars"]:
             evs = [Event(slot=e["slot"], notes=[Note(**n) for n in e["notes"]], tremolo=e.get("tremolo", False),
                          strum=e.get("strum"), accent=e.get("accent", False), rest_after=e.get("rest_after"),
-                         perc=e.get("perc"))
+                         perc=e.get("perc"), tech=e.get("tech"))
                    for e in b["events"]]
             bars.append(Bar(index=b["index"], start=b["start"], end=b["end"], events=evs,
                             chords=[tuple(c) for c in b.get("chords", [])]))

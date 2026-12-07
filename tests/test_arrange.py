@@ -155,3 +155,42 @@ def test_picking_patterns_fit_the_song():
     assert choose_pattern(3, 90) in ("arpeggio3", "waltz") and choose_pattern(4, 70) == "arpeggio"
     assert choose_pattern(4, 150) == "pinch"
     assert all(len(PATTERNS[choose_pattern(b, t)]) == 2 * b for b in (3, 4) for t in (60, 100, 150))
+
+
+def test_textures_follow_the_loudness_of_sections():
+    from uketabpro.arrange import choose_textures
+
+    grid = [(b * 2.0, b * 2.0 + np.arange(16) * 0.125) for b in range(24)]
+    rng = np.random.default_rng(0)
+    y = rng.normal(0, 1, int(48 * SR)).astype(np.float32)
+    level = np.repeat([0.05] * 8 + [0.2] * 8 + [0.8] * 8, int(2 * SR))
+    tex = choose_textures(y * level[: len(y)], grid, tempo=100)
+    assert tex[:5] == ["sparse"] * 5 and tex[10:14] == ["pick"] * 4 and tex[-4:] == ["strum"] * 4
+    assert choose_textures(y * 0.3, grid, tempo=100) == ["pick"] * 24       # even loudness: one texture
+
+
+def test_hammer_ons_pull_offs_and_slides_are_written(tmp_path):
+    from uketabpro.fingerstyle import arrange_fingerstyle
+    from uketabpro.model import Bar, Score
+    from uketabpro.render.lilypond import to_lilypond
+    from uketabpro.render.musicxml import to_musicxml
+    from uketabpro.render.text import to_text
+
+    # A string: C5 (3) -> D5 (5) quick step up, then back down: hammer-on and pull-off
+    melody = {0: (72, 2), 3: (72, 4), 4: (74, 6), 6: (72, 8)}
+    evs = arrange_fingerstyle(melody, ["C"] * 16, 4, 90, UKE)
+    techs = [evs[g].tech for g in sorted(evs) if evs[g].tech]
+    assert "h" in techs or "p" in techs
+    for g in sorted(evs):
+        if evs[g].tech:
+            assert len(evs[g].notes) == 1                     # the target note is not picked with others
+    bars = [Bar(index=0, start=0, end=2.6, events=[], chords=[(0, "C")]),
+            Bar(index=1, start=2.6, end=5.3, events=[], chords=[(0, "C")])]
+    for g, ev in sorted(evs.items()):
+        ev.slot = 2 * (g % 8)
+        bars[g // 8].events.append(ev)
+    sc = Score(title="t", instrument_key="ukulele", tempo=90, beats_per_bar=4, key="C major", bars=bars)
+    ly, xml, txt = to_lilypond(sc), to_musicxml(sc), to_text(sc)
+    assert '\\tiny "H"' in ly or '\\tiny "P"' in ly
+    assert "hammer-on" in xml or "pull-off" in xml
+    assert any(f"{c}{d}" in txt for c in "hp" for d in "0123456789")

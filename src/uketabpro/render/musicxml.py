@@ -7,7 +7,7 @@ from typing import List
 from xml.sax.saxutils import escape
 
 from ..model import Score
-from .common import bar_spans, printed_layout, section_at, split_duration
+from .common import bar_spans, printed_layout, section_at, split_duration, technique_links
 
 STEPS = [("C", 0), ("C", 1), ("D", 0), ("E", -1), ("E", 0), ("F", 0), ("F", 1), ("G", 0), ("A", -1), ("A", 0),
          ("B", -1), ("B", 0)]
@@ -51,6 +51,7 @@ def to_musicxml(score: Score) -> str:
     prev_last, prev_rest = None, True
     measure_no = 0
     layout = printed_layout(score)
+    tech_start, tech_stop = technique_links(score)
     pending_repeat_start = None
     for k, (kind, val) in enumerate(layout):
         if kind == "repeat_start":
@@ -140,7 +141,21 @@ def to_musicxml(score: Score) -> str:
                     tied = (('<tied type="stop"/>' if tie_stop else "") + ('<tied type="start"/>' if tie_start else ""))
                     tech = ""
                     if n.string is not None:
-                        tech = f"<technical><string>{n_str - n.string}</string><fret>{n.fret}</fret></technical>"
+                        extra = ""
+                        if j == 0 and not sp.tie_in:
+                            names = {"h": "hammer-on", "p": "pull-off"}
+                            if id(ev) in tech_stop and tech_stop[id(ev)] in names:
+                                nm = names[tech_stop[id(ev)]]
+                                extra += f'<{nm} type="stop"/>'
+                            if id(ev) in tech_start and tech_start[id(ev)] in names:
+                                nm = names[tech_start[id(ev)]]
+                                extra += f'<{nm} type="start">{"H" if nm == "hammer-on" else "P"}</{nm}>'
+                        tech = (f"<technical><string>{n_str - n.string}</string><fret>{n.fret}</fret>{extra}"
+                                "</technical>")
+                    if j == 0 and not sp.tie_in and id(ev) in tech_stop and tech_stop[id(ev)] == "sl":
+                        tech = '<slide type="stop"/>' + tech
+                    if id(ev) in tech_start and tech_start[id(ev)] == "sl" and j == len(segs) - 1:
+                        tech = '<slide type="start"/>' + tech
                     orn = ""
                     if ev.tremolo and j == 0 and not sp.tie_in:
                         orn = '<ornaments><tremolo type="single">3</tremolo></ornaments>'

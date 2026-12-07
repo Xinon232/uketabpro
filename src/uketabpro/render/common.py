@@ -154,3 +154,15 @@ def chord_shape(label: str, inst: Instrument, max_fret: int = 7) -> Optional[Tup
         if cost < best_cost:
             best, best_cost = combo, cost
     return best
+
+
+def technique_links(score: Score):
+    """Hammer-ons, pull-offs and slides in printed order: {id(source event): tech}, {id(target event): tech}."""
+    order = [e for kind, val in printed_layout(score) if kind == "bar"
+             for e in sorted(score.bars[val].events, key=lambda e: e.slot)]
+    starts, stops = {}, {}
+    for a, b in zip(order, order[1:]):
+        if b.tech and a.notes and b.notes:
+            starts[id(a)] = b.tech
+            stops[id(b)] = b.tech
+    return starts, stops

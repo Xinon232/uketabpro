@@ -23,7 +23,7 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
     lines: List[str] = [score.title, inst.name + (f" - arrangement: {score.arrangement}" if score.arrangement else ""),
                         f"Key: {score.key}   Tempo: {round(score.tempo)} BPM   Time: {score.beats_per_bar}/4", "",
                         "Legend: numbers = frets, x = chuck (muted strum), k = knock (tap on the body), ~ = tremolo,",
-                        "        > = accent, d/u = strum down/up,",
+                        "        > = accent, d/u = strum down/up, h = hammer-on, p = pull-off, / = slide,",
                         "        |: ... :|xN = play N times. Each column group is one 16th note.", ""]
     lines += score.notes + ([""] if score.notes else [])
 
@@ -61,7 +61,9 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
                     if n.string is None:
                         continue
                     row = len(labels) - 1 - n.string
-                    txt = str(n.fret) + ("~" if e.tremolo else "")
+                    mark = {"h": "h", "p": "p", "sl": "/"}.get(e.tech or "", "") \
+                        if n.pitch == max(x.pitch for x in e.notes) else ""
+                    txt = mark + str(n.fret) + ("~" if e.tremolo else "")
                     cells[row][e.slot] = txt.ljust(CELL, "-")[:CELL]
                 flag = (">" if e.accent else "") + {"down": "d", "up": "u"}.get(e.strum or "", "")
                 if flag:

@@ -67,6 +67,12 @@ fast songs, bass-chord-chord for waltzes. Every note comes from one hand positio
 low positions are preferred, and whole phrases of the tune are moved by octaves so there is room for the
 accompaniment under them.
 
+Like a human arranger, it also changes the texture with the song's sections (from the recording's loudness):
+quiet parts get held chords under the tune, normal parts the picking pattern, the loudest parts strummed
+chords with the tune on top (with chucks on 2 and 4 when the drums play a backbeat). Quick steps of the tune
+on one string become hammer-ons (H), pull-offs (P) or slides, long tune notes get a 3rd or 6th underneath, and
+chord changes after a pause get a short walk-up run into the new bass note.
+
 In test songs with drums, bass, piano and a sung melody (4 songs, 4 keys, 3/4 and 4/4) the chords came out
 right in 60 of 60 bars, and 79-100% of the melody notes were found (the rest are mostly repeated notes
 that run together). Real band recordings with loud guitars, backing vocals or effects will be less accurate.

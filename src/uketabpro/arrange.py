@@ -286,6 +286,56 @@ def strum_pattern(onset_env: np.ndarray, grid, slots: int) -> List[int]:
     return pattern
 
 
+# --------------------------------------------------------------------------- textures
+def choose_textures(audio: np.ndarray, grid, tempo: float, first_melody_bar: int = 0,
+                    min_run: int = 4) -> List[str]:
+    """Per bar: "sparse" (held chords) in the quiet parts of the song, "strum" in the loudest, else "pick".
+
+    Loudness is compared within the song, smoothed over a few bars and kept for at least `min_run` bars,
+    so the texture changes with the song's sections and not from bar to bar.
+    """
+    n = len(grid)
+    if n == 0:
+        return []
+    loud = np.zeros(n)
+    for b, (t0, times) in enumerate(grid):
+        t1 = grid[b + 1][0] if b + 1 < n else t0 + (times[-1] - times[0]) * 16 / 15
+        seg = audio[int(t0 * SAMPLE_RATE):int(t1 * SAMPLE_RATE)]
+        loud[b] = float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0
+    db = 20 * np.log10(loud + 1e-6)
+    sm = np.array([np.median(db[max(0, b - 2):b + 3]) for b in range(n)])
+    if n < 8 or sm.max() - sm.min() < 3.0:            # (nearly) the same loudness all through
+        return ["pick"] * n
+    lo, hi = np.percentile(sm, 25), np.percentile(sm, 80)
+    tex = ["sparse" if v <= lo else "strum" if (v >= hi and tempo >= 80) else "pick" for v in sm]
+    for b in range(min(first_melody_bar, n)):          # intro: picked
+        tex[b] = "pick"
+    # no short runs: merge them into the texture before
+    b = 0
+    while b < n:
+        z = b
+        while z + 1 < n and tex[z + 1] == tex[b]:
+            z += 1
+        if z - b + 1 < min_run and b > 0:
+            for k in range(b, z + 1):
+                tex[k] = tex[b - 1]
+        b = z + 1
+    return tex
+
+
+def has_backbeat(onset_env: np.ndarray, grid, beats_per_bar: int) -> bool:
+    """Drums hitting beats 2 and 4 harder than 1 and 3 (snare backbeat) -> chucks fit the strummed parts."""
+    if beats_per_bar != 4 or len(grid) < 4:
+        return False
+    on, off = [], []
+    for t0, times in grid:
+        for beat in range(4):
+            f = min(len(onset_env) - 1, int(times[beat * 4] * SAMPLE_RATE / HOP))
+            v = float(onset_env[max(0, f - 1):f + 2].max())
+            (on if beat in (1, 3) else off).append(v)
+    return float(np.mean(on)) > 1.15 * float(np.mean(off))
+
+
 # --------------------------------------------------------------------------- main entry
 def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", beats_per_bar: int = 0,
             tempo_hint: Optional[float] = None, sensitivity: float = 0.5,
@@ -382,7 +432,7 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
         tops[k] = p
     bars: List[Bar] = []
     pattern = strum_pattern(onset_env, grid, slots)
-    picked: Dict[int, List[Note]] = {}
+    picked: Dict[int, Event] = {}
     if style == "fingerstyle":
         from .fingerstyle import arrange_fingerstyle, choose_pattern
 
@@ -404,8 +454,12 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
                     if s <= 2 * e:
                         cur = lab
                 chord_per_8th.append(cur)
-        log(f"  fingerstyle pattern: {choose_pattern(beats_per_bar, tempo)}")
-        picked = arrange_fingerstyle(mel_dict, chord_per_8th, beats_per_bar, tempo, inst)
+        textures = choose_textures(audio, grid, tempo, first_melody_bar=min((b for b, _ in order), default=0))
+        backbeat = has_backbeat(onset_env, grid, beats_per_bar)
+        counts = {t: textures.count(t) for t in ("sparse", "pick", "strum")}
+        log(f"  fingerstyle: {choose_pattern(beats_per_bar, tempo)} picking; bars held/picked/strummed "
+            f"{counts['sparse']}/{counts['pick']}/{counts['strum']}" + ("; backbeat chucks" if backbeat else ""))
+        picked = arrange_fingerstyle(mel_dict, chord_per_8th, beats_per_bar, tempo, inst, textures, backbeat)
     for b, (t0, times) in enumerate(grid):
         t1 = grid[b + 1][0] if b + 1 < len(grid) else min(duration, t0 + (times[1] - times[0]) * slots)
         labs = [(s, transpose_label(lab, semis)) for s, lab in chords[b]]
@@ -420,9 +474,10 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
         events: List[Event] = []
         if style == "fingerstyle":
             for e in range(E):
-                ns = picked.get(b * E + e)
-                if ns:
-                    events.append(Event(slot=2 * e, notes=ns))
+                ev = picked.get(b * E + e)
+                if ev is not None:
+                    ev.slot = 2 * e
+                    events.append(ev)
         elif style == "chords":
             for s in pattern:
                 lab = chord_at(s)
