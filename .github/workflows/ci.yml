@@ -58,7 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         # Linux is built on an older Ubuntu so the app also runs on older distributions (glibc 2.35+)
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -80,13 +80,16 @@ jobs:
       - name: Zip
         shell: bash
         run: |
+          NAME="UkeTabPro-${RUNNER_OS}"
+          if [ "$RUNNER_OS" = "macOS" ]; then NAME="UkeTabPro-macOS-${RUNNER_ARCH}"; fi
+          echo "ZIP=$NAME.zip" >> "$GITHUB_ENV"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
-            7z a -tzip "../UkeTabPro-${RUNNER_OS}.zip" UkeTabPro > /dev/null
+            7z a -tzip "../$NAME.zip" UkeTabPro > /dev/null
           elif [ "$RUNNER_OS" = "macOS" ]; then
-            ditto -c -k --keepParent UkeTabPro.app "../UkeTabPro-${RUNNER_OS}.zip"   # keeps links and signature
+            ditto -c -k --keepParent UkeTabPro.app "../$NAME.zip"   # keeps links and signature
           else
-            zip -qr "../UkeTabPro-${RUNNER_OS}.zip" UkeTabPro
+            zip -qr "../$NAME.zip" UkeTabPro
           fi
       - name: Upload to draft release
         shell: bash
@@ -94,6 +97,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in 1 2 3 4 5; do
-            gh release upload "${{ needs.draft.outputs.tag }}" "UkeTabPro-${RUNNER_OS}.zip" --repo "${{ github.repository }}" --clobber && break
+            gh release upload "${{ needs.draft.outputs.tag }}" "$ZIP" --repo "${{ github.repository }}" --clobber && break
             sleep 10
           done
