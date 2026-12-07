@@ -58,7 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         # Linux is built on an older Ubuntu so the app also runs on older distributions (glibc 2.35+)
-        os: [ubuntu-22.04, windows-latest, macos-latest]   # Apple Silicon only: numba has no Intel-Mac wheels
+        os: [ubuntu-22.04, windows-latest, macos-15, macos-26]   # Apple Silicon only (numba has no Intel-Mac wheels); two macOS images because Mac runners are often busy
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
