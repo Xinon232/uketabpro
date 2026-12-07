@@ -34,7 +34,7 @@ def main() -> int:
         "--paths", str(ROOT / "src"),
         "--add-data", f"{model_dir}{sep}uketabpro/vendor/basic_pitch",
         "--add-data", f"{assets}{sep}uketabpro/assets",
-        "--icon", str(assets / "icon.ico"),
+        "--icon", str(assets / ("icon.icns" if platform.system() == "Darwin" else "icon.ico")),
         "--collect-all", "imageio_ffmpeg",
         "--collect-all", "onnxruntime",
         "--collect-data", "librosa",
