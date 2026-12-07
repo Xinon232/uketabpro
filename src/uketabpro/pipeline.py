@@ -26,7 +26,7 @@ MODES = {"ukulele": "Ukulele recording", "arrange": "Any music (arrange for ukul
 class Options:
     instrument: str = "ukulele"
     mode: str = "ukulele"           # "ukulele": transcribe a ukulele recording; "arrange": any music
-    style: str = "chordmelody"      # arrangement style for mode "arrange" (see arrange.STYLES)
+    style: str = "fingerstyle"      # arrangement style for mode "arrange" (see arrange.STYLES)
     beats_per_bar: int = 0          # 0 = detect 3/4 or 4/4
     tempo_hint: Optional[float] = None
     sensitivity: float = 0.5
@@ -108,7 +108,7 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
         title = songform.clean_title(title)
     score = Score(title=title, instrument_key=opts.instrument, tempo=an.tempo,
                   beats_per_bar=extra["beats_per_bar"], key=f"{tonic} {mode}", bars=bars, source=m.source,
-                  arrangement=STYLES[opts.style].lower() if arranging else "")
+                  arrangement=STYLES[opts.style].split(" (")[0].lower() if arranging else "")
     log(f"Key: {score.key}")
     if arranging and info["semis"]:
         o = (spell(info["original_key"][0], info["original_key"]), info["original_key"][1])

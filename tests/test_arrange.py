@@ -75,7 +75,7 @@ def test_awkward_key_is_moved_to_an_easy_one():
     assert new <= {"C", "G", "Am", "F", "D", "A", "Bm", "Em", "Dm"}
 
 
-@pytest.mark.parametrize("style", ["chords", "melody", "chordmelody"])
+@pytest.mark.parametrize("style", ["chords", "melody", "chordmelody", "fingerstyle"])
 def test_arrangement_of_a_band_recording(eb_song, style):
     y, truth = eb_song
     bars, info = AR.arrange(y, UKE, style=style, log=lambda m: None)
@@ -96,6 +96,17 @@ def test_arrangement_of_a_band_recording(eb_song, style):
         assert all(e.strum for b in bars for e in b.events)
     if style == "melody":
         assert all(len(e.notes) == 1 for b in bars for e in b.events)
+    if style == "fingerstyle":
+        evs = [e for b in bars for e in b.events]
+        # the picked accompaniment keeps moving while the tune holds long notes: most 8ths are played
+        assert len(evs) >= 0.7 * len(bars) * 8
+        for e in evs:
+            fretted = [n.fret for n in e.notes if n.fret]
+            assert not fretted or max(fretted) - min(fretted) <= 3          # one hand position
+            assert len({n.string for n in e.notes}) == len(e.notes)        # one note per string
+            mel = [n for n in e.notes if n.amp > 0.6]
+            if mel:                                                         # the tune is the top note
+                assert mel[0].pitch == max(n.pitch for n in e.notes)
 
 
 def test_pipeline_any_music_mode(tmp_path, eb_song):
@@ -136,3 +147,11 @@ def test_easy_chords_win_for_a_capo_one_song():
     chords = [c.replace("Db", "C#").replace("Gb", "F#") for c in chords]
     semis, _ = AR.choose_transposition([], chords, UKE, "chords")
     assert semis == -1
+
+
+def test_picking_patterns_fit_the_song():
+    from uketabpro.fingerstyle import PATTERNS, choose_pattern
+
+    assert choose_pattern(3, 90) in ("arpeggio3", "waltz") and choose_pattern(4, 70) == "arpeggio"
+    assert choose_pattern(4, 150) == "pinch"
+    assert all(len(PATTERNS[choose_pattern(b, t)]) == 2 * b for b in (3, 4) for t in (60, 100, 150))

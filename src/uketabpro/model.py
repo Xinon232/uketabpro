@@ -45,7 +45,8 @@ class Instrument:
 
 
 # arrangement styles for "any music" (see arrange.py)
-STYLES: Dict[str, str] = {"chords": "Chords + strumming", "melody": "Melody", "chordmelody": "Chord-melody"}
+STYLES: Dict[str, str] = {"fingerstyle": "Fingerstyle", "chordmelody": "Chord-melody (simple)",
+                          "melody": "Melody only", "chords": "Chords + strumming"}
 
 INSTRUMENTS: Dict[str, Instrument] = {
     "ukulele": Instrument("Ukulele (G C E A, high G)", [("G", 67), ("C", 60), ("E", 64), ("A", 69)]),

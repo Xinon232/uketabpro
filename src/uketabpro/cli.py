@@ -154,9 +154,10 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--mode", choices=["ukulele", "arrange"], default="ukulele",
                    help="ukulele = transcribe a ukulele recording (default); arrange = any music (band, piano, "
                         "singer ...) arranged for ukulele")
-    t.add_argument("--style", choices=["chords", "melody", "chordmelody"],
-                   help="with --mode arrange: chords = chord shapes + strumming, melody = the tune as single "
-                        "notes, chordmelody = tune on top of chord shapes (default)")
+    t.add_argument("--style", choices=["fingerstyle", "chordmelody", "melody", "chords"],
+                   help="with --mode arrange: fingerstyle = tune on top of a picked accompaniment (default), "
+                        "chordmelody = tune with chord shapes on chord changes, melody = the tune only, "
+                        "chords = chord shapes + strumming")
     t.add_argument("--beats", type=int, choices=[2, 3, 4, 6], help="beats per bar (default: detect 3 or 4)")
     t.add_argument("--tempo", type=float, help="approximate tempo in BPM, if the detected one is off")
     t.add_argument("--sensitivity", type=float, help="0..1, higher keeps quieter notes (default 0.5)")

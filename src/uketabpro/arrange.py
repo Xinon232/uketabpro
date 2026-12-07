@@ -6,7 +6,8 @@ that suit the ukulele, and writes one of three versions:
 
 * "chords"      - chord shapes with a strum pattern taken from the song's own rhythm,
 * "melody"      - the tune as single notes,
-* "chordmelody" - the tune on top of chord shapes on the main beats (fingerstyle arrangement).
+* "chordmelody" - the tune with chord shapes on beat 1 and chord changes (simple),
+* "fingerstyle" - the tune on top of a picked accompaniment: bass, arpeggios, fills (see fingerstyle.py).
 """
 
 from __future__ import annotations
@@ -286,7 +287,7 @@ def strum_pattern(onset_env: np.ndarray, grid, slots: int) -> List[int]:
 
 
 # --------------------------------------------------------------------------- main entry
-def arrange(audio: np.ndarray, inst: Instrument, style: str = "chordmelody", beats_per_bar: int = 0,
+def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", beats_per_bar: int = 0,
             tempo_hint: Optional[float] = None, sensitivity: float = 0.5,
             log: Callable[[str], None] = print) -> Tuple[List[Bar], Dict]:
     import librosa
@@ -342,10 +343,27 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "chordmelody", bea
         log(f"  arranged in {spell(new_key[0], new_key)} {new_key[1]} (original key {spell(key[0], key)} {key[1]})")
 
     q_mel = quantize_eighths(mel, grid, slots)
-    # target pitch for every melody position, folded into a comfortable range, without octave slips
+    # target pitch for every melody position: whole phrases are moved by octaves so the tune sits where the
+    # ukulele has room for it (and, in arrangements with accompaniment, room for chord notes under it);
+    # then single stray notes are folded in and octave slips of the tracker are corrected
     order = sorted(q_mel)
     tops = {k: max(q_mel[k], key=lambda x: x.amp).pitch + semis + octv for k in order}
-    comfy_hi = min(inst.highest, max(p for _, p in inst.strings) + 10)   # up to about fret 10 on string 1
+    comfy_hi = min(inst.highest, max(p for _, p in inst.strings) + (8 if style == "fingerstyle" else 10))
+    lo_t = inst.lowest + 4 if style in ("fingerstyle", "chordmelody") else inst.lowest
+    phrases: List[List[Tuple[int, int]]] = []
+    for k in order:
+        g = k[0] * E + k[1] // 2
+        if phrases and g - (phrases[-1][-1][0] * E + phrases[-1][-1][1] // 2) <= 4:
+            phrases[-1].append(k)
+        else:
+            phrases.append([k])
+    target = (lo_t + comfy_hi) / 2
+    for ph in phrases:
+        ps = np.array([tops[k] for k in ph])
+        best = min((-np.mean((ps + sh >= lo_t) & (ps + sh <= comfy_hi)), abs(np.median(ps + sh) - target), sh)
+                   for sh in (-24, -12, 0, 12, 24))
+        for k in ph:
+            tops[k] += best[2]
     for k in order:
         while tops[k] < inst.lowest:
             tops[k] += 12
@@ -364,6 +382,30 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "chordmelody", bea
         tops[k] = p
     bars: List[Bar] = []
     pattern = strum_pattern(onset_env, grid, slots)
+    picked: Dict[int, List[Note]] = {}
+    if style == "fingerstyle":
+        from .fingerstyle import arrange_fingerstyle, choose_pattern
+
+        eighth_times = np.array([t for _, times in grid for t in times[::2]])
+        mel_dict: Dict[int, Tuple[int, int]] = {}
+        onsets = sorted(b * E + s // 2 for b, s in order)
+        for i, (b, s) in enumerate(order):
+            g = b * E + s // 2
+            top = max(q_mel[(b, s)], key=lambda x: x.amp)
+            g_end = int(np.argmin(np.abs(eighth_times - top.end)))
+            nxt = onsets[i + 1] if i + 1 < len(onsets) else len(eighth_times)
+            mel_dict[g] = (tops[(b, s)], max(g + 1, min(g_end, nxt)))
+        chord_per_8th: List[Optional[str]] = []
+        for b in range(len(grid)):
+            labs_b = [(s, transpose_label(lab, semis)) for s, lab in chords[b]]
+            for e in range(E):
+                cur = labs_b[0][1] if labs_b else None
+                for s, lab in labs_b:
+                    if s <= 2 * e:
+                        cur = lab
+                chord_per_8th.append(cur)
+        log(f"  fingerstyle pattern: {choose_pattern(beats_per_bar, tempo)}")
+        picked = arrange_fingerstyle(mel_dict, chord_per_8th, beats_per_bar, tempo, inst)
     for b, (t0, times) in enumerate(grid):
         t1 = grid[b + 1][0] if b + 1 < len(grid) else min(duration, t0 + (times[1] - times[0]) * slots)
         labs = [(s, transpose_label(lab, semis)) for s, lab in chords[b]]
@@ -376,7 +418,12 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "chordmelody", bea
             return cur
 
         events: List[Event] = []
-        if style == "chords":
+        if style == "fingerstyle":
+            for e in range(E):
+                ns = picked.get(b * E + e)
+                if ns:
+                    events.append(Event(slot=2 * e, notes=ns))
+        elif style == "chords":
             for s in pattern:
                 lab = chord_at(s)
                 if lab:

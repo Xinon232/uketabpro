@@ -4,8 +4,8 @@ Turn a ukulele video, an audio file or a YouTube link into a playable **tab with
 ties and rests under the fret numbers, chord names, strum arrows and tremolo marks.
 
 It also **arranges any other music for ukulele** (a band, a piano, a singer): it finds the tune and the
-chords, moves them to a key that is easy on the ukulele and writes chords with strumming, the melody, or a
-chord-melody arrangement.
+chords, moves them to a key that is easy on the ukulele and writes a fingerstyle arrangement (tune on top
+of a picked accompaniment), a simple chord-melody, the melody alone, or chords with strumming.
 
 Runs on **Windows and Linux**, completely offline (only YouTube links need the internet). No account,
 no API key, nothing is uploaded anywhere.
@@ -56,7 +56,16 @@ Paste a YouTube link or pick a video/audio file, choose where to save, click **M
 | Choice | What you get |
 |---|---|
 | Ukulele recording | A transcription: exactly what the ukulele in the recording plays. |
-| Any music | An arrangement for ukulele of a song played by other instruments or sung. Pick the style: **Chords + strumming** (chord shapes with a strum pattern from the song's rhythm), **Melody** (the tune as single notes) or **Chord-melody** (the tune on top of chord shapes, fingerstyle; default). If the song's key is awkward on the ukulele (Eb, Ab, ...) it is moved to an easy one and the sheet tells you which capo fret plays along with the recording. |
+| Any music | An arrangement for ukulele of a song played by other instruments or sung. Pick the style: **Fingerstyle** (default: the tune on top of a picked accompaniment - see below), **Chord-melody (simple)** (the tune with a chord shape on beat 1 and at chord changes), **Melody only**, or **Chords + strumming** (chord shapes with a strum pattern from the song's rhythm). If the song's key is awkward on the ukulele (Eb, Ab, ...) it is moved to an easy one and the sheet tells you which capo fret plays along with the recording. |
+
+**Fingerstyle** arranges the way ukulele arrangers do: the tune is always the top note; a thumb bass goes under
+melody notes on the beat and the full chord under beat 1; while the tune holds a note the fingers keep picking
+chord notes underneath (a ukulele can't sustain like a voice); when the singer rests the whole chord is picked,
+with a short run up the chord at the end of a phrase; intros and gaps are filled instead of left empty. The
+picking pattern fits the song: flowing arpeggios for ballads, alternating thumb for medium tempos, pinches for
+fast songs, bass-chord-chord for waltzes. Every note comes from one hand position (at most 3 frets wide),
+low positions are preferred, and whole phrases of the tune are moved by octaves so there is room for the
+accompaniment under them.
 
 In test songs with drums, bass, piano and a sung melody (4 songs, 4 keys, 3/4 and 4/4) the chords came out
 right in 60 of 60 bars, and 79-100% of the melody notes were found (the rest are mostly repeated notes
@@ -80,8 +89,8 @@ uketabpro tab song.mp4 -o tabs/                  # local video or audio (mp4, mk
 uketabpro tab song.mp4 --title "Ohne Dich" --start 12 --end 95
 uketabpro tab song.mp3 --instrument ukulele-lowg --beats 3   # force 3/4 (default: detected)
 uketabpro tab song.mp4 --tempo 70                # if the tempo comes out doubled or halved
-uketabpro tab band.mp3 --mode arrange            # any music: chord-melody arrangement for ukulele
-uketabpro tab band.mp3 --mode arrange --style chords   # or: melody
+uketabpro tab band.mp3 --mode arrange            # any music: fingerstyle arrangement for ukulele
+uketabpro tab band.mp3 --mode arrange --style chords   # or: chordmelody, melody
 ```
 
 Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-title-cleanup`,
@@ -124,8 +133,8 @@ For **Any music**, steps 4-8 are replaced by an arrangement: the melody is track
 activations (a Viterbi search that prefers the strongest voice on top, smooth motion and long notes; stretches
 where no voice stands out above the accompaniment are left empty), the chords are named from the
 accompaniment alone (so melody notes don't change chord names), and the key/octave is chosen so the chord
-shapes are easy and the tune fits the fretboard. Chord-melody puts the tune on top of a chord shape at each
-chord change and on beat 1.
+shapes are easy and the tune fits the fretboard. Fingerstyle then builds the picked accompaniment described
+above; Chord-melody (simple) only puts a chord shape under the tune at each chord change and on beat 1.
 
 
 ## Limits

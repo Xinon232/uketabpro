@@ -93,7 +93,7 @@ class App:
         from .model import STYLES
 
         self.style_names = STYLES
-        style_label = STYLES.get(self.settings.arrange_style, STYLES["chordmelody"])
+        style_label = STYLES.get(self.settings.arrange_style, STYLES["fingerstyle"])
         self.style = tk.StringVar(value=style_label)
         self.style_box = ttk.Combobox(kind, textvariable=self.style, values=list(STYLES.values()),
                                       state="disabled", width=20)
@@ -174,7 +174,7 @@ class App:
         for k, v in self.style_names.items():
             if v == self.style.get():
                 return k
-        return "chordmelody"
+        return "fingerstyle"
 
     # ------------------------------------------------------------------ look
     def _image(self, size: int):
