@@ -80,6 +80,23 @@ chords with the tune on top (with chucks on 2 and 4 when the drums play a backbe
 on one string become hammer-ons (H), pull-offs (P) or slides, long tune notes get a 3rd or 6th underneath, and
 chord changes after a pause get a short walk-up run into the new bass note.
 
+**Extras for Any music** (switches in the window and on the command line; the preset is recommended).
+*Difficulty* (Easy / Medium / Advanced, default Medium) decides how much of the switched-on extras goes in:
+how often fills come and how long they are, how many hammer-ons/pull-offs, how many bass notes, whether
+long notes get tremolo. Easy also leaves out double stops and walk-ups.
+
+| Switch | Default | What it does |
+|---|---|---|
+| Ending | on | One more bar with the home chord: held (Easy), rolled (Medium), rolled and then harmonics at fret 12 when they fit the chord (C6 / Am7 on gCEA), otherwise tremolo (Advanced). |
+| Swing patterns | on | Swung songs get picking with a note on every off-beat and down-up shuffle strumming, so the long-short feel is heard. |
+| Fills between phrases | on | When the singer rests: a scale run into the next tune note, an echo of the last tune notes, or a rolled chord, changing from fill to fill. Easy: rolled chords only, now and then. Brooklyn Baby, 153 bars: 10 fills on Easy, 19 on Medium, 27 on Advanced. |
+| Campanella runs (high G) | on | Fill runs are fingered so each note is on another string than the one before and they ring into each other, like a harp (the classic re-entrant ukulele sound). Only with the High G tuning. |
+| Bass line (low G) | on | The low G string plays the bass of the recording (84% of the beats in Brooklyn Baby; the chord root where the bass is unclear): beat 1 (Easy), beats 1 and 3 (Medium) or every beat (Advanced). Only with the Low G tuning. |
+| Expression marks | on | "let ring" where picked sections start, an accent on the highest note of each phrase, tremolo on long tune notes in slow songs (Advanced). |
+| Vary repeated parts | off | Music heard before is played with another picking pattern the 2nd time and fuller from the 3rd time. Fewer passages can then be written with repeat signs. |
+| Intro riff (experimental) | off | Stretches of 2+ bars without singing follow the top line of the instruments when it clearly stands out and moves. |
+| Richer chords (experimental) | off | sus4 (resolving to major), add9 and maj7 only where the accompaniment clearly sounds that note. |
+
 In test songs with drums, bass, piano and a sung melody (4 songs, 4 keys, 3/4 and 4/4) the chords came out
 right in 60 of 60 bars, and 79-100% of the melody notes were found (the rest are mostly repeated notes
 that run together). Real band recordings with loud guitars, backing vocals or effects will be less accurate.
@@ -113,7 +130,11 @@ uketabpro tab song.mp3 --instrument ukulele-lowg --beats 3   # force 3/4 (defaul
 uketabpro tab song.mp4 --tempo 70                # if the tempo comes out doubled or halved
 uketabpro tab band.mp3 --mode arrange            # any music: fingerstyle arrangement for ukulele
 uketabpro tab band.mp3 --mode arrange --style chords   # or: chordmelody, melody
+uketabpro tab band.mp3 --mode arrange --difficulty advanced --no-fills --vary-repeats
 ```
+
+Extras for `--mode arrange`: `--difficulty easy|medium|advanced`, `--no-ending`, `--no-swing-feel`, `--no-fills`,
+`--no-campanella`, `--no-bass-line`, `--no-expression`, `--vary-repeats`, `--intro-riff`, `--rich-chords`.
 
 Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-legato`, `--no-title-cleanup`,
 `--sections` (turn on section labels).

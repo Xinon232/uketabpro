@@ -44,6 +44,41 @@ class Instrument:
         return list(range(len(self.strings), 0, -1))
 
 
+DIFFICULTIES: Dict[str, str] = {"easy": "Easy", "medium": "Medium", "advanced": "Advanced"}
+
+# extras for "any music" arrangements: (field, label, explanation, default). The defaults are the recommended set.
+EXTRAS: List[Tuple[str, str, str, bool]] = [
+    ("ending", "Ending", "the last chord is rolled, tremolo-picked or played as harmonics", True),
+    ("swing_feel", "Swing patterns", "swung songs get shuffle picking and strumming", True),
+    ("fills", "Fills between phrases", "short runs, echoes and rolled chords when the singer rests", True),
+    ("campanella", "Campanella runs (high G)", "runs ring across strings like a harp", True),
+    ("bass_line", "Bass line (low G)", "the low G string follows the bass of the recording", True),
+    ("expression", "Expression marks", "let ring, accents on strong tune notes", True),
+    ("vary_repeats", "Vary repeated parts", "repeats are played differently (no repeat signs then)", False),
+    ("intro_riff", "Intro riff (experimental)", "parts without singing follow the loudest instrument line", False),
+    ("rich_chords", "Richer chords (experimental)", "sus4, add9 and maj7 where the recording has them", False),
+]
+
+
+@dataclass
+class ArrangeExtras:
+    difficulty: str = "medium"
+    ending: bool = True
+    swing_feel: bool = True
+    fills: bool = True
+    campanella: bool = True
+    bass_line: bool = True
+    expression: bool = True
+    vary_repeats: bool = False
+    intro_riff: bool = False
+    rich_chords: bool = False
+
+    @property
+    def level(self) -> int:
+        """0 easy, 1 medium, 2 advanced."""
+        return {"easy": 0, "medium": 1, "advanced": 2}.get(self.difficulty, 1)
+
+
 # arrangement styles for "any music" (see arrange.py)
 STYLES: Dict[str, str] = {"fingerstyle": "Fingerstyle", "chordmelody": "Chord-melody (simple)",
                           "melody": "Melody only", "chords": "Chords + strumming"}
@@ -61,6 +96,7 @@ class Note:
     string: Optional[int] = None  # index into Instrument.strings
     fret: Optional[int] = None
     amp: float = 0.5
+    harmonic: bool = False        # natural harmonic (touch the string over the fret, don't press)
 
 
 @dataclass
@@ -74,6 +110,7 @@ class Event:
     perc: Optional[str] = None    # "chuck" (muted strum, written X) / "knock" (tap on the body); no notes
     tech: Optional[str] = None    # how the top note is reached from the previous note on the same string:
                                   # "h" hammer-on, "p" pull-off, "sl" slide (not picked again)
+    roll: bool = False            # rolled chord: the notes one after the other, low to high, quickly
 
     def pitches(self) -> List[int]:
         return sorted(n.pitch for n in self.notes)
@@ -86,6 +123,7 @@ class Bar:
     end: float
     events: List[Event] = field(default_factory=list)
     chords: List[Tuple[int, str]] = field(default_factory=list)  # (slot, label)
+    text: str = ""                # playing direction printed at the start of the bar (e.g. "let ring")
 
 
 @dataclass
@@ -135,10 +173,10 @@ class Score:
         for b in d["bars"]:
             evs = [Event(slot=e["slot"], notes=[Note(**n) for n in e["notes"]], tremolo=e.get("tremolo", False),
                          strum=e.get("strum"), accent=e.get("accent", False), rest_after=e.get("rest_after"),
-                         perc=e.get("perc"), tech=e.get("tech"))
+                         perc=e.get("perc"), tech=e.get("tech"), roll=e.get("roll", False))
                    for e in b["events"]]
             bars.append(Bar(index=b["index"], start=b["start"], end=b["end"], events=evs,
-                            chords=[tuple(c) for c in b.get("chords", [])]))
+                            chords=[tuple(c) for c in b.get("chords", [])], text=b.get("text", "")))
         return Score(title=d["title"], instrument_key=d["instrument_key"], tempo=d["tempo"],
                      beats_per_bar=d["beats_per_bar"], key=d["key"], bars=bars,
                      sections=[Section(**s) for s in d.get("sections", [])],

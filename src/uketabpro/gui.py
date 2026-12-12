@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import load_settings, save_settings
-from .model import INSTRUMENTS
+from .model import DIFFICULTIES, EXTRAS, INSTRUMENTS
 
 # (settings field, label, tooltip-style explanation shown next to it)
 FEATURES = [
@@ -60,7 +60,7 @@ class App:
         self.msgs: "queue.Queue[tuple]" = queue.Queue()
         self.result = None
         root.title(f"UkeTabPro {__version__}")
-        root.minsize(620, 660)
+        root.minsize(640, 760)
         self._images = []  # keep references, Tk does not
         self._set_icon(root)
         self._header(root)
@@ -142,8 +142,37 @@ class App:
         ttk.Button(auto, text="Reset to defaults", command=self.reset_defaults).grid(
             row=len(FEATURES), column=0, columnspan=2, sticky="e", pady=(6, 0))
 
+        # extras for "Any music" (only active in that mode); hints appear under the boxes on mouse-over
+        xf = ttk.LabelFrame(frm, text="Any music: extras (the preset is recommended)", padding=8)
+        xf.grid(row=7, column=0, columnspan=3, sticky="ew", pady=6)
+        for c in range(3):
+            xf.columnconfigure(c, weight=1)
+        top = ttk.Frame(xf)
+        top.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
+        ttk.Label(top, text="Difficulty").grid(row=0, column=0, sticky="w")
+        self.difficulty = tk.StringVar(value=DIFFICULTIES.get(self.settings.difficulty, "Medium"))
+        self.diff_box = ttk.Combobox(top, textvariable=self.difficulty, values=list(DIFFICULTIES.values()),
+                                     state="readonly", width=10)
+        self.diff_box.grid(row=0, column=1, sticky="w", padx=6)
+        ttk.Label(top, text="sets how many fills, techniques and bass notes go in", foreground="#666").grid(
+            row=0, column=2, sticky="w", padx=(6, 0))
+        self.extras = {}
+        self.extra_boxes = {}
+        hint_var = tk.StringVar(value="")
+        for i, (name, label, hint, default) in enumerate(EXTRAS):
+            var = tk.BooleanVar(value=bool(getattr(self.settings, name, default)))
+            self.extras[name] = var
+            box = ttk.Checkbutton(xf, text=label, variable=var)
+            box.grid(row=1 + i // 3, column=i % 3, sticky="w", padx=(0, 8))
+            box.bind("<Enter>", lambda e, h=hint, l=label: hint_var.set(f"{l}: {h}"))
+            box.bind("<Leave>", lambda e: hint_var.set(""))
+            self.extra_boxes[name] = box
+        ttk.Label(xf, textvariable=hint_var, foreground="#666").grid(
+            row=2 + (len(EXTRAS) - 1) // 3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.inst.trace_add("write", lambda *a: self._mode_changed())
+
         bar = ttk.Frame(frm)
-        bar.grid(row=7, column=0, columnspan=3, sticky="ew", pady=4)
+        bar.grid(row=8, column=0, columnspan=3, sticky="ew", pady=4)
         bar.columnconfigure(0, weight=1)
         style = ttk.Style(root)
         try:
@@ -166,10 +195,11 @@ class App:
         if not find_lilypond(self.settings.lilypond_path or None):
             self.lily_btn.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
-        self.log = tk.Text(frm, height=10, wrap="word", state="disabled")
-        self.log.grid(row=8, column=0, columnspan=3, sticky="nsew")
-        frm.rowconfigure(8, weight=1)
+        self.log = tk.Text(frm, height=7, wrap="word", state="disabled")
+        self.log.grid(row=9, column=0, columnspan=3, sticky="nsew")
+        frm.rowconfigure(9, weight=1)
         root.after(100, self.poll)
+        self._mode_changed()
 
     def _mode_changed(self):
         arranging = self.mode.get() == "arrange"
@@ -178,6 +208,12 @@ class App:
         for name in ("repeat_voting", "percussive", "legato"):
             self.feature_boxes[name].configure(state="disabled" if arranging else "normal")
         self.go.configure(text="Make arrangement" if arranging else "Make tab")
+        if hasattr(self, "extra_boxes"):
+            reentrant = self.inst.get() == "ukulele"            # high G
+            only = {"campanella": reentrant, "bass_line": self.inst.get() == "ukulele-lowg"}
+            for name, box in self.extra_boxes.items():
+                box.configure(state="normal" if arranging and only.get(name, True) else "disabled")
+            self.diff_box.configure(state="readonly" if arranging else "disabled")
 
     def reset_defaults(self):
         """Tuning, options, arrangement style and switches back to the presets (the save folder and LilyPond
@@ -194,9 +230,13 @@ class App:
         self.tempo.set("")
         for name, var in self.features.items():
             var.set(bool(getattr(d, name)))
+        for name, var in self.extras.items():
+            var.set(bool(getattr(d, name)))
+        self.difficulty.set(DIFFICULTIES[d.difficulty])
         self._mode_changed()
         s = self.settings
-        for f in ("instrument", "beats_per_bar", "sensitivity", "arrange_style", *self.features):
+        for f in ("instrument", "beats_per_bar", "sensitivity", "arrange_style", "difficulty", *self.features,
+                  *self.extras):
             setattr(s, f, getattr(d, f))
         save_settings(s)
         self.write("Settings reset to the defaults.\n")
@@ -298,10 +338,14 @@ class App:
             setattr(s, name, bool(var.get()))
         s.output_dir = self.out.get().strip()
         s.arrange_style = self._style_key()
+        for name, var in self.extras.items():
+            setattr(s, name, bool(var.get()))
+        s.difficulty = next((k for k, v in DIFFICULTIES.items() if v == self.difficulty.get()), "medium")
         save_settings(s)
+        from .config import extras_from
         from .pipeline import Options
 
-        opts = Options(instrument=s.instrument, mode=self.mode.get(), style=s.arrange_style,
+        opts = Options(instrument=s.instrument, mode=self.mode.get(), style=s.arrange_style, extras=extras_from(s),
                        beats_per_bar=s.beats_per_bar, sensitivity=s.sensitivity,
                        find_repeats=s.find_repeats, label_sections=s.label_sections,
                        repeat_voting=s.repeat_voting, clean_titles=s.clean_titles, percussive=s.percussive, legato=s.legato,

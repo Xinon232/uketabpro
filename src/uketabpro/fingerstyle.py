@@ -33,10 +33,18 @@ PATTERNS = {
     "pinch": ["C", "-", "M", "-", "C", "-", "M", "-"],
     "waltz": ["B", "-", "C", "-", "C", "-"],
     "arpeggio3": ["B", "M", "M", "M", "M", "M"],
+    # swung songs: something on every off-beat, so the long-short feel is heard
+    "shuffle": ["C", "M", "B2", "M", "B", "M", "B2", "M"],
+    "shuffle3": ["B", "M", "C", "M", "C", "M"],
 }
+# a different pattern for a repeated passage (extra "vary repeated parts")
+ALTERNATE = {"arpeggio": "travis", "travis": "arpeggio", "pinch": "travis", "waltz": "arpeggio3",
+             "arpeggio3": "waltz", "shuffle": "arpeggio", "shuffle3": "arpeggio3"}
 
 
-def choose_pattern(beats_per_bar: int, tempo: float) -> str:
+def choose_pattern(beats_per_bar: int, tempo: float, swing: bool = False) -> str:
+    if swing and beats_per_bar in (3, 4):
+        return "shuffle3" if beats_per_bar == 3 else "shuffle"
     if beats_per_bar == 3:
         return "arpeggio3" if tempo < 100 else "waltz"
     if beats_per_bar != 4:
@@ -127,23 +135,46 @@ TEXTURES = ("sparse", "pick", "strum")
 
 def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optional[str]], beats_per_bar: int,
                         tempo: float, inst: Instrument, textures: Optional[List[str]] = None,
-                        backbeat: bool = False, techniques: bool = True) -> Dict[int, Event]:
+                        backbeat: bool = False, techniques: bool = True, extras=None,
+                        key: Optional[Tuple[str, str]] = None, swing: bool = False,
+                        bass_at: Optional[List[Optional[int]]] = None, variation: Optional[List[int]] = None,
+                        bar_text: Optional[Dict[int, str]] = None, stats: Optional[Dict[str, int]] = None
+                        ) -> Dict[int, Event]:
     """melody: 8th index -> (pitch, end 8th index); chord_at: chord label per 8th index;
     textures: per bar "sparse" (held chords under the tune), "pick" (picking pattern) or "strum"
     (strummed chords with the tune on top; chucks on 2 and 4 when the song has a backbeat).
 
+    extras (model.ArrangeExtras): difficulty and the optional extras (fills, campanella, bass line, ...);
+    key: (tonic, mode) of the arrangement, for scale runs; swing: the song is swung;
+    bass_at: bass pitch class per 8th from the recording (None = chord root), used with a low G string;
+    variation: per bar, how often its music was heard before (for "vary repeated parts");
+    bar_text: filled with playing directions per bar ("let ring").
+
     Returns 8th index -> event to play there (slot not set).
     """
+    from .model import ArrangeExtras
     from .render.common import chord_shape
 
+    x = extras or ArrangeExtras()
+    level = x.level
     strings = tuple(p for _, p in inst.strings)
     E = beats_per_bar * 2
-    pat = PATTERNS[choose_pattern(beats_per_bar, tempo)]
-    if len(pat) != E:
-        pat = ["B" if e % 2 == 0 else "M" for e in range(E)]
+    base_name = choose_pattern(beats_per_bar, tempo, swing and x.swing_feel)
     n = len(chord_at)
     n_bars = (n + E - 1) // E
     textures = list(textures or []) + ["pick"] * max(0, n_bars - len(textures or []))
+    variation = list(variation or []) + [0] * max(0, n_bars - len(variation or []))
+    if x.vary_repeats:
+        # repeated music: another picking pattern the 2nd time, one step fuller texture from the 3rd time
+        up = {"sparse": "pick", "pick": "strum", "strum": "strum"}
+        textures = [up[t] if v >= 2 else t for t, v in zip(textures, variation)]
+
+    def pattern_of(bar: int) -> List[str]:
+        name = ALTERNATE.get(base_name, base_name) if (x.vary_repeats and variation[bar] == 1) else base_name
+        p_ = PATTERNS[name]
+        return p_ if len(p_) == E else ["B" if e % 2 == 0 else "M" for e in range(E)]
+
+    shuffle_strum = swing and x.swing_feel
     out: Dict[int, Event] = {}
     mel_at: Dict[int, Tuple[int, int, int]] = {}     # 8th index -> melody (string, fret, pitch) as played
 
@@ -209,7 +240,7 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
         acc = _dedupe(sorted(acc, key=lambda x: x[2]))
         notes: List[Tuple[int, int, int]] = []
         strum = perc = None
-        role = pat[e]
+        role = pattern_of(g // E)[e]
         long_note = onset is not None and onset[1] - g >= 2
         under = [x for x in acc if onset is None or x[0] != hand[-1][0]]
 
@@ -222,7 +253,7 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
             elif onset is not None:
                 notes = [hand[-1]] + under[-1:]
                 strum = "up"
-            elif e % 4 == 3 and acc:
+            elif (e % 4 == 3 or shuffle_strum) and acc:     # swung songs: an up-strum on every off-beat
                 notes = ([hand[-1]] if ring is not None else []) + under[-2:]
                 strum = "up"
         elif tex == "sparse":
@@ -232,14 +263,14 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
                     notes += under[:3]
                 elif e == E // 2 and E == 8:
                     notes += under[:1]
-                elif long_note:
+                elif long_note and level >= 1:
                     notes += _double_stop(hand[-1], under)
             elif (e == 0 or changed) and acc:
                 notes = acc[:3] if ring is not None else list(acc)
         else:
             # phrase-end fill: no melody for the rest of the bar -> run up the chord
             rest_of_bar = all(melody.get(h) is None for h in range(g, g - e + E)) and ring is None
-            if rest_of_bar and e >= E // 2 and (g // E) % 2 == 1 and acc:
+            if x.fills and rest_of_bar and e >= E // 2 and (g // E) % 2 == 1 and acc:
                 k = (e - E // 2) % len(acc)
                 notes = [acc[k]]
             elif onset is not None:
@@ -248,7 +279,7 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
                     notes += under[:3]
                 elif e % 2 == 0 and under:
                     notes += under[:1]
-                elif long_note:
+                elif long_note and level >= 1:
                     notes += _double_stop(hand[-1], under)          # 3rd or 6th under a held offbeat note
             elif acc:
                 if role == "B":
@@ -281,8 +312,17 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
             last = None
 
     if techniques:
-        _add_techniques(out, mel_at, melody, textures, E, tempo)
-        _add_walkups(out, chord_at, textures, E, strings, inst)
+        _add_techniques(out, mel_at, melody, textures, E, tempo, per_bars=(4, 1, 1)[level],
+                        per_bar=(1, 1, 2)[level])
+        if level >= 1:
+            _add_walkups(out, chord_at, textures, E, strings, inst)
+    if x.fills:
+        _add_fills(out, melody, mel_at, chord_at, textures, E, inst, key, level,
+                   campanella=x.campanella and strings[0] > strings[1], bar_text=bar_text, stats=stats)
+    if x.bass_line and strings[0] < strings[1]:
+        _add_bass(out, chord_at, bass_at, textures, E, inst, level)
+    if x.expression:
+        _add_expression(out, melody, mel_at, textures, E, tempo, level, base_name, bar_text)
     return out
 
 
@@ -292,14 +332,17 @@ def _double_stop(top: Tuple[int, int, int], under: List[Tuple[int, int, int]]) -
     return sorted(best, key=lambda x: abs(top[2] - x[2] - 4))[:1]
 
 
-def _add_techniques(out: Dict[int, Event], mel_at, melody, textures, E: int, tempo: float) -> None:
-    """Hammer-ons, pull-offs and slides between neighbouring tune notes on the same string."""
+def _add_techniques(out: Dict[int, Event], mel_at, melody, textures, E: int, tempo: float, per_bars: int = 1,
+                    per_bar: int = 1) -> None:
+    """Hammer-ons, pull-offs and slides between neighbouring tune notes on the same string
+    (at most `per_bar` in a bar, and only in every `per_bars`-th bar)."""
     eighth = 30.0 / tempo
     keys = sorted(mel_at)
-    used_bars = set()
+    used: Dict[int, int] = {}
     for g1, g2 in zip(keys, keys[1:]):
         b = g2 // E
-        if b in used_bars or textures[b] == "strum" or g2 not in out or g1 not in out:
+        blk = b // per_bars
+        if used.get(blk, 0) >= per_bar or textures[b] == "strum" or g2 not in out or g1 not in out:
             continue
         if any(h in out for h in range(g1 + 1, g2)):
             continue                                   # something is picked in between
@@ -319,7 +362,7 @@ def _add_techniques(out: Dict[int, Event], mel_at, melody, textures, E: int, tem
         ev = out[g2]
         ev.notes = [x for x in ev.notes if x.string == s2]   # the target note sounds alone (not picked)
         ev.tech = tech
-        used_bars.add(b)
+        used[blk] = used.get(blk, 0) + 1
 
 
 def _add_walkups(out: Dict[int, Event], chord_at, textures, E: int, strings, inst: Instrument) -> None:
@@ -358,3 +401,244 @@ def _dedupe(notes: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
             seen.add(x[2])
             out.append(x)
     return out
+
+
+# --------------------------------------------------------------------------- extras
+MAJOR = (0, 2, 4, 5, 7, 9, 11)
+MINOR = (0, 2, 3, 5, 7, 8, 10)
+
+
+def _scale(key: Optional[Tuple[str, str]], chord: Optional[str]) -> frozenset:
+    from .analysis import ROOTS
+
+    if key and key[0] in ROOTS:
+        t = ROOTS.index(key[0])
+        return frozenset((t + i) % 12 for i in (MINOR if key[1] == "minor" else MAJOR))
+    root, _, tones = _tones(chord or "")
+    if root < 0:
+        return frozenset((i % 12) for i in MAJOR)
+    return frozenset((root + i) % 12 for i in (MINOR if (root + 3) % 12 in tones else MAJOR))
+
+
+def _step(p: int, n: int, d: int, pcs: frozenset) -> int:
+    """n scale steps from p in direction d (+1 up, -1 down)."""
+    for _ in range(n):
+        p += d
+        while p % 12 not in pcs:
+            p += d
+    return p
+
+
+def _finger_line(pitches: List[int], strings: Tuple[int, ...], pos: Optional[float], campanella: bool,
+                 span: int, max_fret: int = 12) -> Optional[List[Tuple[int, int]]]:
+    """Strings and frets for a run of single notes. Campanella: every note on another string than the one
+    before (so they ring into each other), all within a small hand position."""
+    opts = [[(s, p - op) for s, op in enumerate(strings) if 0 <= p - op <= max_fret] for p in pitches]
+    if any(not o for o in opts):
+        return None
+    INF = 1e9
+    cost = [[(0.3 * abs(f - pos) if (pos is not None and f > 0) else 0.0) + 0.08 * f for s, f in opts[0]]]
+    back: List[List[int]] = [[-1] * len(opts[0])]
+    for i in range(1, len(opts)):
+        row, brow = [], []
+        for s, f in opts[i]:
+            best, bj = INF, -1
+            for j, (ps, pf) in enumerate(opts[i - 1]):
+                c = cost[-1][j]
+                if c >= INF:
+                    continue
+                both = f > 0 and pf > 0
+                if campanella:
+                    if s == ps:
+                        c += 4.0
+                    if both and abs(f - pf) > span:
+                        continue
+                    c += 0.15 * abs(f - pf) + 0.1 * f
+                else:
+                    c += (0.5 * abs(f - pf) if both else 0.2) + (0.3 if s != ps else 0.0) + 0.08 * f
+                if c < best:
+                    best, bj = c, j
+            row.append(best)
+            brow.append(bj)
+        cost.append(row)
+        back.append(brow)
+    j = min(range(len(cost[-1])), key=lambda k: cost[-1][k])
+    if cost[-1][j] >= INF:
+        return None
+    path = []
+    for i in range(len(opts) - 1, -1, -1):
+        path.append(opts[i][j])
+        j = back[i][j]
+    path.reverse()
+    fretted = [f for _, f in path if f > 0]
+    if fretted and max(fretted) - min(fretted) > span + 1:
+        return None
+    return path
+
+
+def _hand_pos(out: Dict[int, Event], g: int) -> Optional[float]:
+    for h in range(g, max(-1, g - 8), -1):
+        ev = out.get(h)
+        if ev and ev.notes:
+            fr = [n.fret for n in ev.notes if n.fret]
+            if fr:
+                return sum(fr) / len(fr)
+    return None
+
+
+def _add_fills(out: Dict[int, Event], melody, mel_at, chord_at, textures, E: int, inst: Instrument,
+               key, level: int, campanella: bool, bar_text: Optional[Dict[int, str]],
+               stats: Optional[Dict[str, int]] = None) -> int:
+    """When the tune rests: a scale run into the next tune note, an echo of the last few tune notes, or a
+    rolled chord. The kind changes from fill to fill; how long and how often depends on the difficulty."""
+    from .render.common import chord_shape
+
+    strings = tuple(p for _, p in inst.strings)
+    hi = max(strings) + 10
+    keys = sorted(mel_at)
+    min_gap = (6, 4, 3)[level]
+    every = (4, 2, 1)[level]                          # at most one fill per this many bars
+    length = (0, 3, 4)[level]
+    kinds = ["roll"] if level == 0 else ["run", "echo", "roll"]
+    k_i, last_bar, placed = 0, -99, 0
+    for g1, g2 in zip(keys, keys[1:]):
+        a = max(melody[g1][1], g1 + 1)
+        gap = g2 - a
+        b = (g2 - 1) // E
+        if gap < min_gap or b - last_bar < every or (out.get(g2) and out[g2].tech):
+            continue
+        if textures[a // E] == "strum" or textures[b] == "strum":
+            continue
+        lab = chord_at[a]
+        for t in range(len(kinds)):
+            kind = kinds[(k_i + t) % len(kinds)]
+            new: Dict[int, Event] = {}
+            ring = False
+            if kind == "roll":
+                sh = chord_shape(lab, inst) if lab else None
+                if not sh:
+                    continue
+                ns = [Note(pitch=strings[s] + f, string=s, fret=f, amp=0.45) for s, f in enumerate(sh)]
+                new[a] = Event(slot=0, notes=ns, roll=True)
+                for h in range(a + 1, g2):            # let the rolled chord ring until the tune comes back
+                    new[h] = None
+            else:
+                L = min(gap, length)
+                if kind == "run":
+                    p2 = melody[g2][0]
+                    pcs = _scale(key, lab)
+                    seqs = [[_step(p2, k, +1, pcs) for k in range(L, 0, -1)],      # from above
+                            [_step(p2, k, -1, pcs) for k in range(L, 0, -1)]]      # from below
+                    if placed % 2:
+                        seqs.reverse()
+                    seq = next((s_ for s_ in seqs if min(s_) >= inst.lowest and max(s_) <= hi), None)
+                else:                                  # echo of the last tune notes before the gap
+                    motif = [k for k in keys if g1 - 2 * E < k <= g1][-L:]
+                    if len(motif) < 3 or chord_at[motif[0]] != lab:
+                        continue
+                    seq = [melody[k][0] for k in motif]
+                    if min(seq) - 12 >= inst.lowest + 2:
+                        seq = [p - 12 for p in seq]
+                if not seq:
+                    continue
+                pos = _hand_pos(out, a)
+                path = None
+                if campanella and level >= 1:
+                    path = _finger_line(seq, strings, pos, True, span=(3, 3, 4)[level])
+                    ring = path is not None and sum(p1[0] == p2_[0] for p1, p2_ in zip(path, path[1:])) == 0
+                    if not ring:
+                        path = None
+                if path is None:
+                    path = _finger_line(seq, strings, pos, False, span=4)
+                if path is None:
+                    continue
+                start = g2 - len(seq)
+                for i, (p, (s, f)) in enumerate(zip(seq, path)):
+                    new[start + i] = Event(slot=0, notes=[Note(pitch=p, string=s, fret=f, amp=0.5)])
+            for h, ev in new.items():
+                if ev is None:
+                    out.pop(h, None)
+                else:
+                    out[h] = ev
+            if ring and bar_text is not None:
+                bar_text.setdefault((g2 - 1) // E, "let ring")
+            if stats is not None:
+                stats[kind] = stats.get(kind, 0) + 1
+                if ring:
+                    stats["campanella"] = stats.get("campanella", 0) + 1
+            k_i = (k_i + t + 1) % len(kinds)
+            last_bar = b
+            placed += 1
+            break
+    return placed
+
+
+def _add_bass(out: Dict[int, Event], chord_at, bass_at, textures, E: int, inst: Instrument, level: int) -> None:
+    """Low G tuning: the thumb plays the bass of the recording (or the chord root when the bass is unclear)
+    on the low G string: on beat 1 (easy), beats 1 and 3 (medium) or every beat (advanced)."""
+    low = inst.strings[0][1]
+    bpb = E // 2
+    beats = {0} if level == 0 else ({0, bpb // 2} if (level == 1 and bpb == 4) else
+                                     ({0} if level == 1 else set(range(bpb))))
+    for g, lab in enumerate(chord_at):
+        e = g % E
+        if e % 2 or (e // 2) not in beats or not lab or textures[g // E] == "strum":
+            continue
+        root, _, _ = _tones(lab)
+        pc = bass_at[g] if (bass_at and g < len(bass_at) and bass_at[g] is not None) else root
+        if pc is None or pc < 0:
+            continue
+        ev = out.get(g)
+        if ev is not None and (ev.tech or ev.perc or ev.roll):
+            continue
+        others = [n for n in (ev.notes if ev else []) if n.string != 0]
+        if ev is not None and any(n.string == 0 and n.amp > 0.6 for n in ev.notes):
+            continue                                   # the tune is on the G string here
+        fr = [n.fret for n in others if n.fret]
+        best = None
+        for f in range(0, 8):
+            if (low + f) % 12 != pc:
+                continue
+            if f and fr and max(fr + [f]) - min(fr + [f]) > 3:
+                continue
+            if others and low + f >= min(n.pitch for n in others):
+                continue
+            if best is None or f < best:
+                best = f
+        if best is None:
+            # the bass note is already the lowest note on another string (e.g. C on the open C string):
+            # leave the low G string out so that note is the bass
+            if ev is not None and others and min(others, key=lambda n: n.pitch).pitch % 12 == pc:
+                ev.notes = others
+            continue
+        bass = Note(pitch=low + best, string=0, fret=best, amp=0.45)
+        if ev is None:
+            out[g] = Event(slot=0, notes=[bass])
+        else:
+            ev.notes = [bass] + others
+
+
+def _add_expression(out: Dict[int, Event], melody, mel_at, textures, E: int, tempo: float, level: int,
+                    pattern: str, bar_text: Optional[Dict[int, str]]) -> None:
+    """Sparing playing directions: "let ring" where picked sections start, an accent on the highest note of
+    each phrase, and (advanced, slow songs) tremolo on long held tune notes."""
+    if bar_text is not None:
+        for b, t in enumerate(textures):
+            if t in ("pick", "sparse") and (b == 0 or textures[b - 1] == "strum") and pattern != "pinch":
+                if any(g // E == b for g in out):
+                    bar_text.setdefault(b, "let ring")
+    keys = sorted(mel_at)
+    phrase: List[int] = []
+    for k in keys + [None]:
+        if k is not None and phrase and k - melody[phrase[-1]][1] <= 2:
+            phrase.append(k)
+            continue
+        if len(phrase) >= 4:
+            top = max(phrase, key=lambda h: (melody[h][0], -h))
+            if top % 2 == 0 and top in out and out[top].notes and not out[top].tech:
+                out[top].accent = True
+        phrase = [k] if k is not None else []
+    if level >= 2 and tempo < 90:
+        for k in keys:
+            if melody[k][1] - k >= 4 and textures[k // E] == "sparse" and k in out and not out[k].tech:
+                out[k].tremolo = True

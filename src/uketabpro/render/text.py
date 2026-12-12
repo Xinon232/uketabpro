@@ -25,6 +25,7 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
                         + ("   Swing (8ths long-short)" if score.swing else ""), "",
                         "Legend: numbers = frets, x = chuck (muted strum), k = knock (tap on the body), ~ = tremolo,",
                         "        > = accent, d/u = strum down/up, h = hammer-on, p = pull-off, / = slide,",
+                        "        r = roll the chord (low to high), 12* = harmonic at fret 12,",
                         "        |: ... :|xN = play N times. Each column group is one 16th note.", ""]
     lines += score.notes + ([""] if score.notes else [])
 
@@ -43,7 +44,7 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
 
     for start in range(0, len(blocks), bars_per_line):
         chunk = blocks[start:start + bars_per_line]
-        chord_line = mark_line = count_line = " " * 3
+        chord_line = mark_line = count_line = text_line = " " * 3
         rows = [f"{lab:<2}|" for lab in labels]
         for bi, opens, closes in chunk:
             bar = score.bars[bi]
@@ -64,11 +65,12 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
                     row = len(labels) - 1 - n.string
                     mark = {"h": "h", "p": "p", "sl": "/"}.get(e.tech or "", "") \
                         if n.pitch == max(x.pitch for x in e.notes) else ""
-                    txt = mark + str(n.fret) + ("~" if e.tremolo else "")
+                    txt = mark + str(n.fret) + ("*" if n.harmonic else "~" if e.tremolo else "")
                     cells[row][e.slot] = txt.ljust(CELL, "-")[:CELL]
-                flag = (">" if e.accent else "") + {"down": "d", "up": "u"}.get(e.strum or "", "")
+                flag = (">" if e.accent else "") + ("r" if e.roll else "") + {"down": "d", "up": "u"}.get(e.strum or "", "")
                 if flag:
                     top[e.slot] = flag.ljust(CELL)[:CELL]
+            text_line += (" " * len(":" if opens else "")) + bar.text[:slots * CELL].ljust(slots * CELL) + " "
             ch = [" " * CELL for _ in range(slots)]
             for s, lab in bar.chords:
                 ch[s] = lab.ljust(CELL)
@@ -85,8 +87,11 @@ def to_text(score: Score, bars_per_line: int = 4) -> str:
                 for r in range(1, len(rows)):
                     rows[r] += " " * len(tag)
                 chord_line += " " * len(tag)
+                text_line += " " * len(tag)
                 mark_line += " " * len(tag)
                 count_line += " " * len(tag)
+        if text_line.strip():
+            lines.append(text_line.rstrip())
         lines.append(chord_line.rstrip())
         if mark_line.strip():
             lines.append(mark_line.rstrip())

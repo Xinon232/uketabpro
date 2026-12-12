@@ -461,7 +461,10 @@ CHORD_TYPES = {
     "m7": [0, 3, 7, 10],
     "maj7": [0, 4, 7, 11],
     "sus4": [0, 5, 7],
+    "add9": [0, 4, 7, 2],
 }
+# only written by the "richer chords" extra of arrangements; chord detection does not choose these by itself
+RICH_ONLY = {"add9"}
 ROOTS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 
 
@@ -495,6 +498,8 @@ def _templates(key: Optional[Tuple[str, str]] = None):
         diatonic = {(ROOTS[(t + d) % 12], q) for d, q in degs}
     for r in range(12):
         for name, ivs in CHORD_TYPES.items():
+            if name in RICH_ONLY:
+                continue
             v = np.zeros(12)
             for i in ivs:
                 v[(r + i) % 12] = 1.0

@@ -93,7 +93,7 @@ def test_arrangement_of_a_band_recording(eb_song, style):
         for e in b.events:
             assert all(UKE.lowest <= n.pitch <= UKE.highest for n in e.notes)
     if style == "chords":
-        assert all(e.strum for b in bars for e in b.events)
+        assert all(e.strum for b in bars[:-1] for e in b.events)      # the last bar is the (rolled) ending
     if style == "melody":
         assert all(len(e.notes) == 1 for b in bars for e in b.events)
     if style == "fingerstyle":

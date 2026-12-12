@@ -14,18 +14,28 @@ from pathlib import Path
 
 from . import __version__
 from .config import load_settings, save_settings
-from .model import INSTRUMENTS
+from .model import DIFFICULTIES, EXTRAS, INSTRUMENTS
 
 
 def _cmd_tab(args) -> int:
     from .pipeline import Options, transcribe
 
     s = load_settings()
+    from .config import extras_from
+
+    extras = extras_from(s)
+    if args.difficulty:
+        extras.difficulty = args.difficulty
+    for name, _, _, default in EXTRAS:
+        flag = getattr(args, ("no_" if default else "") + name)
+        if flag:
+            setattr(extras, name, not default)
     formats = [f.strip() for f in args.formats.split(",")] if args.formats else ["pdf", "musicxml", "txt", "json"]
     opts = Options(
         instrument=args.instrument or s.instrument,
         mode=args.mode,
         style=args.style or s.arrange_style,
+        extras=extras,
         beats_per_bar=args.beats or s.beats_per_bar,
         tempo_hint=args.tempo,
         sensitivity=args.sensitivity if args.sensitivity is not None else s.sensitivity,
@@ -177,6 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--no-title-cleanup", action="store_true", help="keep the video title as it is")
     f.add_argument("--no-percussive", action="store_true", help="do not write chucks (X) and knocks")
     f.add_argument("--no-legato", action="store_true", help="do not write hammer-ons and pull-offs")
+    x = t.add_argument_group("extras for --mode arrange (defaults: the recommended set)")
+    x.add_argument("--difficulty", choices=list(DIFFICULTIES), help="how much of the extras goes in (default medium)")
+    for name, label, hint, default in EXTRAS:
+        opt = ("--no-" if default else "--") + name.replace("_", "-")
+        x.add_argument(opt, dest=("no_" if default else "") + name, action="store_true",
+                       help=("leave out: " if default else "add: ") + hint)
     t.add_argument("--no-llm", action="store_true", help=argparse.SUPPRESS)  # old option, AI review removed
     t.set_defaults(func=_cmd_tab)
 

@@ -21,7 +21,7 @@ from .analysis import (CHORD_TYPES, HOP, ROOTS, RawNote, beat_grid, build_bars, 
                        detect_swing, swing_grid,
                        find_downbeats, label_chords, quantize, refine_key)
 from .media import SAMPLE_RATE
-from .model import STYLES, Bar, Event, Instrument, Note
+from .model import STYLES, ArrangeExtras, Bar, Event, Instrument, Note
 WIDE = Instrument("Any instrument", [("low", 28)], max_fret=68)   # MIDI 28..96 for note detection
 MEL_LO, MEL_HI = 55, 88      # where a lead melody (voice, lead instrument) usually lies
 
@@ -337,11 +337,194 @@ def has_backbeat(onset_env: np.ndarray, grid, beats_per_bar: int) -> bool:
     return float(np.mean(on)) > 1.15 * float(np.mean(off))
 
 
+# --------------------------------------------------------------------------- extras
+def instrumental_line(notes: List[RawNote], mel: List[RawNote], grid, min_bars: int = 2) -> List[RawNote]:
+    """Extra "intro riff": in stretches of at least `min_bars` bars without a sung melody (intro, solos),
+    follow the top line of the instruments when it clearly stands out and moves (a hook, not a held chord)."""
+    starts = [t0 for t0, _ in grid] + [grid[-1][0] + (grid[-1][1][1] - grid[-1][1][0]) * len(grid[-1][1])]
+    has_mel = [any(a <= m.start < b for m in mel) for a, b in zip(starts, starts[1:])]
+    runs, cur = [], []
+    for b, h in enumerate(has_mel):
+        if not h:
+            cur.append(b)
+        else:
+            if len(cur) >= min_bars:
+                runs.append(cur)
+            cur = []
+    if len(cur) >= min_bars:
+        runs.append(cur)
+    out: List[RawNote] = []
+    for run in runs:
+        a, z = starts[run[0]], starts[run[-1] + 1]
+        cand = sorted((n for n in notes if a <= n.start < z and MEL_LO <= n.pitch <= MEL_HI),
+                      key=lambda n: n.start)
+        line: List[RawNote] = []
+        i = 0
+        while i < len(cand):
+            group = [cand[i]]
+            while i + 1 < len(cand) and cand[i + 1].start - group[0].start < 0.05:
+                i += 1
+                group.append(cand[i])
+            i += 1
+            group.sort(key=lambda n: n.pitch)
+            top = group[-1]
+            second = group[-2].amp if len(group) > 1 else 0.0
+            if top.amp >= 0.35 and top.amp >= 1.2 * second:
+                line.append(top)
+        per_bar = len(line) / len(run)
+        if per_bar >= 2 and len({n.pitch for n in line}) >= 3:
+            out += [RawNote(start=n.start, end=n.end, pitch=n.pitch, amp=n.amp) for n in line]
+    return out
+
+
+def enrich_chords(chords, grid, acc_chroma: np.ndarray, slots: int) -> int:
+    """Extra "richer chords": major chords become sus4 (resolving to major in the same bar), add9 or maj7
+    only where the accompaniment clearly sounds that note. Returns how many labels were changed."""
+    changed = 0
+    for b, bar in enumerate(chords):
+        times = grid[b][1]
+        new = []
+        for k, (s, lab) in enumerate(bar):
+            e = bar[k + 1][0] if k + 1 < len(bar) else slots
+            root, kind = None, None
+            for r in sorted(ROOTS, key=len, reverse=True):
+                if lab.startswith(r):
+                    root, kind = ROOTS.index(r), lab[len(r):]
+                    break
+            if root is None or kind != "" or e - s < 8:
+                new.append((s, lab))
+                continue
+            f0 = int(times[s] * SAMPLE_RATE / HOP)
+            f1 = int((times[e - 1] + (times[1] - times[0])) * SAMPLE_RATE / HOP)
+            fm = (f0 + f1) // 2
+            seg = acc_chroma[:, f0:max(f0 + 1, f1)]
+            if seg.shape[1] < 4:
+                new.append((s, lab))
+                continue
+            v = seg.mean(axis=1)
+            v1, v2 = acc_chroma[:, f0:fm].mean(axis=1), acc_chroma[:, fm:f1].mean(axis=1)
+            third, fourth, ninth, seventh = (root + 4) % 12, (root + 5) % 12, (root + 2) % 12, (root + 11) % 12
+            if v1[fourth] > 1.4 * v1[third] and v2[third] > 1.2 * v2[fourth]:
+                mid = s + ((e - s) // 2) // 4 * 4
+                new += [(s, lab + "sus4"), (mid, lab)]
+                changed += 1
+            elif v[seventh] > 0.55 * v[root] and v[seventh] > 1.5 * v[(root + 10) % 12]:
+                new.append((s, lab + "maj7"))
+                changed += 1
+            elif v[ninth] > 0.55 * v[root] and v[ninth] > 0.8 * v[third]:
+                new.append((s, lab + "add9"))
+                changed += 1
+            else:
+                new.append((s, lab))
+        chords[b] = new
+    return changed
+
+
+def bass_line(notes: List[RawNote], eighth_times: np.ndarray, semis: int, chord_per_8th, key,
+              hi: int = 52) -> List[Optional[int]]:
+    """Bass pitch class per 8th (already transposed by `semis`) from the low notes of the recording; None
+    where the bass is unclear or does not fit (then the chord root is used)."""
+    from .fingerstyle import _scale, _tones
+
+    low = sorted((n for n in notes if n.pitch <= hi), key=lambda n: n.start)
+    out: List[Optional[int]] = []
+    for g, t in enumerate(eighth_times):
+        t1 = eighth_times[g + 1] if g + 1 < len(eighth_times) else t + 0.25
+        best, best_w = None, 0.0
+        for n in low:
+            if n.start > t1:
+                break
+            if n.end < t:
+                continue
+            overlap = min(n.end, t1) - max(n.start, t - 0.05)
+            if overlap <= 0:
+                continue
+            w = n.amp * overlap * (1.5 if abs(n.start - t) < 0.06 else 1.0)
+            if w > best_w:
+                best, best_w = n, w
+        if best is None or best.amp < 0.3:
+            out.append(None)
+            continue
+        pc = (best.pitch + semis) % 12
+        lab = chord_per_8th[g] if g < len(chord_per_8th) else None
+        _, _, tones = _tones(lab or "")
+        out.append(pc if (pc in tones or pc in _scale(key, lab)) else None)
+    return out
+
+
+def repeat_variation(mel_dict: Dict[int, Tuple[int, int]], chord_per_8th, E: int) -> List[int]:
+    """Per bar: how many times the same music (chords + tune) was heard before (0, 1, 2+)."""
+    seen: Dict[tuple, int] = {}
+    out = []
+    n_bars = (len(chord_per_8th) + E - 1) // E
+    for b in range(n_bars):
+        # same chords and (roughly) the same tune notes: a sung melody is never repeated exactly to the 8th
+        sig = (tuple(chord_per_8th[b * E:(b + 1) * E]),
+               tuple(sorted({mel_dict[g][0] for g in range(b * E, (b + 1) * E) if g in mel_dict})))
+        if not sig[1]:
+            out.append(0)
+            continue
+        out.append(min(2, seen.get(sig, 0)))
+        seen[sig] = seen.get(sig, 0) + 1
+    return out
+
+
+def ending_bar(bars: List[Bar], key, inst: Instrument, style: str, level: int, slots: int) -> Optional[Bar]:
+    """Extra "ending": one more bar with the home chord - held (easy), rolled (medium), or rolled and then
+    harmonics at fret 12 when they fit the chord, else tremolo (advanced)."""
+    from .render.common import chord_shape
+
+    tonic, mode = key
+    label = tonic + ("m" if mode == "minor" else "")
+    prev = bars[-1]
+    length = max(0.5, prev.end - prev.start)
+    bar = Bar(index=prev.index + 1, start=prev.end, end=round(prev.end + length, 3), events=[],
+              chords=[(0, label)])
+    strings = [p for _, p in inst.strings]
+    if style == "melody":
+        root = ROOTS.index(tonic) if tonic in ROOTS else 0
+        p = next(q for q in range(60, 80) if q % 12 == root)
+        s = max(range(len(strings)), key=lambda k: (0 <= p - strings[k] <= 7, -abs(p - strings[k] - 2)))
+        bar.events.append(Event(slot=0, notes=[Note(pitch=p, string=s, fret=p - strings[s], amp=0.7)]))
+        return bar
+    sh = chord_shape(label, inst)
+    if not sh:
+        return None
+    chord = [Note(pitch=strings[s] + f, string=s, fret=f, amp=0.5) for s, f in enumerate(sh)]
+    if level == 0:
+        bar.events.append(Event(slot=0, notes=chord, strum="down"))
+        return bar
+    bar.events.append(Event(slot=0, notes=chord, roll=True))
+    bar.text = "rolled chord"
+    if level >= 2:
+        half = slots // 2
+        harm_pcs = {(p + 12) % 12 for p in strings}
+        _, _, tones = _tones_of(label)
+        color = (ROOTS.index(tonic) + (9 if mode == "major" else 10)) % 12    # C6 / Am7: still the home chord
+        if harm_pcs <= tones | {color}:
+            bar.events.append(Event(slot=half, notes=[Note(pitch=p + 12, string=s, fret=12, amp=0.5, harmonic=True)
+                                                       for s, p in enumerate(strings)]))
+            bar.text = "rolled chord, then harmonics"
+        else:
+            bar.events.append(Event(slot=half, notes=[Note(pitch=n.pitch, string=n.string, fret=n.fret, amp=0.5)
+                                                       for n in chord], tremolo=True))
+            bar.text = "rolled chord, then tremolo"
+    return bar
+
+
+def _tones_of(label: str):
+    from .fingerstyle import _tones
+
+    return _tones(label)
+
+
 # --------------------------------------------------------------------------- main entry
 def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", beats_per_bar: int = 0,
             tempo_hint: Optional[float] = None, sensitivity: float = 0.5,
-            log: Callable[[str], None] = print) -> Tuple[List[Bar], Dict]:
+            log: Callable[[str], None] = print, extras: Optional[ArrangeExtras] = None) -> Tuple[List[Bar], Dict]:
     import librosa
+
+    x = extras or ArrangeExtras()
 
     if style not in STYLES:
         raise ValueError(f"Unknown style '{style}'. Choose from: {', '.join(STYLES)}")
@@ -378,6 +561,11 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
     log("Finding the melody ...")
     mel = extract_melody(act, fps)
     log(f"  {len(mel)} melody notes")
+    if x.intro_riff:
+        riff = instrumental_line(notes, mel, grid)
+        if riff:
+            log(f"  intro/instrumental riff: {len(riff)} notes")
+            mel = sorted(mel + riff, key=lambda n: n.start)
     accomp = [x for x in notes if not any(m.pitch == x.pitch and m.start - 0.1 < x.start < m.end for m in mel)]
     q_acc = quantize(accomp, grid)
     # chords from the accompaniment only: the tune's passing notes would otherwise change chord names
@@ -388,6 +576,10 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
     if key2 != key:
         key = key2
         chords = label_chords(grid, acc_chroma, q_acc, slots, key)
+    if x.rich_chords:
+        n_rich = enrich_chords(chords, grid, acc_chroma, slots)
+        if n_rich:
+            log(f"  {n_rich} richer chord(s) (sus4 / add9 / maj7)")
 
     # one chord label per slot for lookup
     flat_labels = [lab for bar in chords for _, lab in bar]
@@ -438,6 +630,9 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
     bars: List[Bar] = []
     pattern = strum_pattern(onset_env, grid, slots)
     picked: Dict[int, Event] = {}
+    bar_text: Dict[int, str] = {}
+    if style == "chords" and swing and x.swing_feel:
+        pattern = list(range(0, slots, 2))           # swung songs: down on the beat, up on every off-beat
     if style == "fingerstyle":
         from .fingerstyle import arrange_fingerstyle, choose_pattern
 
@@ -462,9 +657,25 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
         textures = choose_textures(audio, grid, tempo, first_melody_bar=min((b for b, _ in order), default=0))
         backbeat = has_backbeat(onset_env, grid, beats_per_bar)
         counts = {t: textures.count(t) for t in ("sparse", "pick", "strum")}
-        log(f"  fingerstyle: {choose_pattern(beats_per_bar, tempo)} picking; bars held/picked/strummed "
-            f"{counts['sparse']}/{counts['pick']}/{counts['strum']}" + ("; backbeat chucks" if backbeat else ""))
-        picked = arrange_fingerstyle(mel_dict, chord_per_8th, beats_per_bar, tempo, inst, textures, backbeat)
+        log(f"  fingerstyle ({x.difficulty}): {choose_pattern(beats_per_bar, tempo, swing and x.swing_feel)} "
+            f"picking; bars held/picked/strummed {counts['sparse']}/{counts['pick']}/{counts['strum']}"
+            + ("; backbeat chucks" if backbeat else ""))
+        low_g = inst.strings[0][1] < inst.strings[1][1]
+        bass_at = None
+        if x.bass_line and low_g:
+            bass_at = bass_line(notes, eighth_times, semis, chord_per_8th, new_key)
+            known = sum(b_ is not None for b_ in bass_at)
+            log(f"  bass line on the low G string ({100 * known // max(1, len(bass_at))}% from the recording)")
+        fstats: Dict[str, int] = {}
+        variation = repeat_variation(mel_dict, chord_per_8th, E) if x.vary_repeats else None
+        if variation:
+            log(f"  repeated parts played differently: {sum(v == 1 for v in variation)} bar(s) with another "
+                f"pattern, {sum(v >= 2 for v in variation)} bar(s) fuller")
+        picked = arrange_fingerstyle(mel_dict, chord_per_8th, beats_per_bar, tempo, inst, textures, backbeat,
+                                     extras=x, key=new_key, swing=swing, bass_at=bass_at, variation=variation,
+                                     bar_text=bar_text, stats=fstats)
+        if fstats:
+            log("  fills: " + ", ".join(f"{v} {k}" for k, v in fstats.items()))
     for b, (t0, times) in enumerate(grid):
         t1 = grid[b + 1][0] if b + 1 < len(grid) else min(duration, t0 + (times[1] - times[0]) * slots)
         labs = [(s, transpose_label(lab, semis)) for s, lab in chords[b]]
@@ -489,7 +700,8 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
                 if lab:
                     ns = shape_notes(lab, inst)
                     if ns:
-                        events.append(Event(slot=s, notes=ns, strum="down" if s % 4 == 0 else "up"))
+                        events.append(Event(slot=s, notes=ns, strum="down" if s % 4 == 0 else "up",
+                                            accent=x.expression and x.level >= 1 and s == 0))
         else:
             for s in range(slots):
                 group = q_mel.get((b, s), [])
@@ -506,10 +718,16 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
                 ns = shape_notes(labs[0][1], inst)
                 if ns:
                     events.insert(0, Event(slot=0, notes=ns))
-        bars.append(Bar(index=b, start=round(float(t0), 3), end=round(float(t1), 3), events=events, chords=labs))
-    last = max(x.end for x in notes)
+        bars.append(Bar(index=b, start=round(float(t0), 3), end=round(float(t1), 3), events=events, chords=labs,
+                        text=bar_text.get(b, "")))
+    last = max(n_.end for n_ in notes)
     while len(bars) > 1 and (not bars[-1].events or bars[-1].start >= last - 0.1):
         bars.pop()
+    if x.ending and bars:
+        end_bar = ending_bar(bars, new_key, inst, style, x.level, slots)
+        if end_bar is not None:
+            bars.append(end_bar)
+            log(f"  ending: {end_bar.text or 'final chord'}")
     log(f"  {len(bars)} bars")
     info = {"key": new_key, "original_key": key, "semis": semis, "octave": octv, "tempo": tempo,
             "beats_per_bar": beats_per_bar, "melody": mel, "grid": grid, "chroma": chroma, "onset_env": onset_env,

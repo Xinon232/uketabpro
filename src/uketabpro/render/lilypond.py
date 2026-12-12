@@ -17,7 +17,7 @@ LY_NAMES = ["c", "cis", "d", "ees", "e", "f", "fis", "g", "aes", "a", "bes", "b"
 LY_ROOT = {"C": "c", "C#": "cis", "D": "d", "Eb": "ees", "E": "e", "F": "f", "F#": "fis", "G": "g",
            "Ab": "aes", "A": "a", "Bb": "bes", "B": "b", "Db": "des", "Gb": "ges", "G#": "gis", "D#": "dis",
            "A#": "ais"}
-LY_KIND = {"": "", "m": ":m", "7": ":7", "m7": ":m7", "maj7": ":maj7", "sus4": ":sus4"}
+LY_KIND = {"": "", "m": ":m", "7": ":7", "m7": ":m7", "maj7": ":maj7", "sus4": ":sus4", "add9": ":5.9"}
 DUR = {1: "16", 2: "8", 3: "8.", 4: "4", 6: "4.", 8: "2", 12: "2.", 16: "1"}
 LILYPOND_VERSION = "2.24.4"
 
@@ -42,12 +42,13 @@ def _perc_tok(ev, inst, dur: str) -> str:
 
 
 def _chord_tok(ev, n_strings: int, dur: str) -> str:
-    items = sorted(((n.pitch, n.string) for n in ev.notes), key=lambda x: x[0])
-    parts = [f"{_pitch(p)}\\{n_strings - s}" if s is not None else _pitch(p) for p, s in items]
-    if len(parts) == 1:
-        p, s = items[0]
+    items = sorted(((n.pitch, n.string, n.harmonic) for n in ev.notes), key=lambda x: x[0])
+    parts = [_pitch(p) + ("\\harmonic" if h else "") + (f"\\{n_strings - s}" if s is not None else "")
+             for p, s, h in items]
+    if len(parts) == 1 and not items[0][2]:
+        p, s, _ = items[0]
         return f"{_pitch(p)}{dur}" + (f"\\{n_strings - s}" if s is not None else "")
-    return "<" + " ".join(parts) + ">" + dur
+    return "<" + " ".join(parts) + ">" + dur + ("\\arpeggio" if ev.roll else "")
 
 
 def _split_label(label: str):
@@ -91,6 +92,8 @@ def to_lilypond(score: Score) -> str:
         if sec:
             hint = f' \\normal-text \\italic \\fontsize #-2 "  {_esc(sec.note)}"' if sec.note else ""
             toks.append(f'\\sectionLabel \\markup \\concat {{ \\bold "{_esc(sec.name)}"{hint} }}')
+        if bar.text:
+            toks.append(f'<>^\\markup \\italic \\small "{_esc(bar.text)}"')
         spans, prev_last, prev_rest = bar_spans(bar, prev_last, slots, prev_rest)
         for sp in spans:
             single = sp.event is None or len(sp.event.notes) == 1
@@ -196,6 +199,11 @@ def to_lilypond(score: Score) -> str:
     legend_extra = []
     if score.swing:
         legend_extra.append("Swing: play pairs of 8th notes long-short (like a triplet quarter + 8th).")
+    if any(e.roll for b in score.bars for e in b.events):
+        legend_extra.append("Wavy line before a chord = roll it: the notes one after the other, quickly, low to high.")
+    if any(n.harmonic for b in score.bars for e in b.events for n in e.notes):
+        legend_extra.append("(12) = natural harmonic: touch the string right above fret 12 without pressing, pick, "
+                            "then lift the finger.")
     if any(e.tech for b in score.bars for e in b.events):
         legend_extra.append("H = hammer-on, P = pull-off (sound the second note with the fretting finger, "
                             "don't pick it). Line between frets = slide.")

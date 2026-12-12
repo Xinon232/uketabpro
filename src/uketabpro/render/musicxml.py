@@ -14,7 +14,7 @@ STEPS = [("C", 0), ("C", 1), ("D", 0), ("E", -1), ("E", 0), ("F", 0), ("F", 1), 
 TYPES = {1: ("16th", 0), 2: ("eighth", 0), 3: ("eighth", 1), 4: ("quarter", 0), 6: ("quarter", 1),
          8: ("half", 0), 12: ("half", 1), 16: ("whole", 0)}
 KINDS = {"": "major", "m": "minor", "7": "dominant", "m7": "minor-seventh", "maj7": "major-seventh",
-         "sus4": "suspended-fourth"}
+         "sus4": "suspended-fourth", "add9": "major"}
 ROOT_ALTER = {"C": ("C", 0), "C#": ("C", 1), "D": ("D", 0), "Eb": ("E", -1), "E": ("E", 0), "F": ("F", 0),
               "F#": ("F", 1), "G": ("G", 0), "Ab": ("A", -1), "A": ("A", 0), "Bb": ("B", -1), "B": ("B", 0),
               "Db": ("D", -1), "Gb": ("G", -1), "G#": ("G", 1), "D#": ("D", 1), "A#": ("A", 1)}
@@ -39,7 +39,10 @@ def _harmony(label: str) -> str:
             step, alter = ROOT_ALTER[r]
             alt = f"<root-alter>{alter}</root-alter>" if alter else ""
             return (f"<harmony><root><root-step>{step}</root-step>{alt}</root>"
-                    f"<kind>{KINDS[label[len(r):]]}</kind></harmony>")
+                    f"<kind>{KINDS[label[len(r):]]}</kind>"
+                    + ("<degree><degree-value>9</degree-value><degree-alter>0</degree-alter>"
+                       "<degree-type>add</degree-type></degree>" if label[len(r):] == "add9" else "")
+                    + "</harmony>")
     return ""
 
 
@@ -88,6 +91,9 @@ def to_musicxml(score: Score) -> str:
         if sec:
             out.append(f'<direction placement="above"><direction-type><rehearsal>{escape(sec.name)}</rehearsal>'
                        f'</direction-type></direction>')
+        if bar.text:
+            out.append(f'<direction placement="above"><direction-type><words font-style="italic">'
+                       f'{escape(bar.text)}</words></direction-type></direction>')
         chord_at = dict(bar.chords)
         spans, prev_last, prev_rest = bar_spans(bar, prev_last, slots, prev_rest)
         next_is_tie = (val + 1 < len(score.bars) and prev_last is not None and not prev_rest
@@ -154,7 +160,8 @@ def to_musicxml(score: Score) -> str:
                             if id(ev) in tech_start and tech_start[id(ev)] in names:
                                 nm = names[tech_start[id(ev)]]
                                 extra += f'<{nm} type="start">{"H" if nm == "hammer-on" else "P"}</{nm}>'
-                        tech = (f"<technical><string>{n_str - n.string}</string><fret>{n.fret}</fret>{extra}"
+                        harm = "<harmonic><natural/></harmonic>" if n.harmonic else ""
+                        tech = (f"<technical>{harm}<string>{n_str - n.string}</string><fret>{n.fret}</fret>{extra}"
                                 "</technical>")
                     if j == 0 and not sp.tie_in and id(ev) in tech_stop and tech_stop[id(ev)] == "sl":
                         tech = '<slide type="stop"/>' + tech
@@ -164,6 +171,8 @@ def to_musicxml(score: Score) -> str:
                     if ev.tremolo and j == 0 and not sp.tie_in:
                         orn = '<ornaments><tremolo type="single">3</tremolo></ornaments>'
                     art = "<articulations><accent/></articulations>" if ev.accent and j == 0 and not sp.tie_in else ""
+                    if ev.roll and j == 0 and not sp.tie_in and len(ev.notes) > 1:
+                        art = "<arpeggiate/>" + art
                     out.append(
                         "<note>" + ("<chord/>" if ni > 0 else "")
                         + f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "")

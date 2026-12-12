@@ -24,8 +24,25 @@ class Settings:
     percussive: bool = True         # write chucks (muted strums, X) and knocks (taps on the body)
     legato: bool = True             # write hammer-ons and pull-offs (notes not picked again)
     arrange_style: str = "fingerstyle"  # style for "Any music" (the mode itself always starts at "Ukulele recording")
+    # "Any music" extras (see model.EXTRAS); the defaults are the recommended set
+    difficulty: str = "medium"
+    ending: bool = True
+    swing_feel: bool = True
+    fills: bool = True
+    campanella: bool = True
+    bass_line: bool = True
+    expression: bool = True
+    vary_repeats: bool = False
+    intro_riff: bool = False
+    rich_chords: bool = False
     output_dir: str = ""
     lilypond_path: str = ""
+
+
+def extras_from(s: "Settings"):
+    from .model import EXTRAS, ArrangeExtras
+
+    return ArrangeExtras(difficulty=s.difficulty, **{f: bool(getattr(s, f)) for f, *_ in EXTRAS})
 
 
 def config_path() -> Path:

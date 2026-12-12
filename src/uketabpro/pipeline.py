@@ -12,7 +12,7 @@ from typing import Callable, Dict, List, Optional
 from . import media
 from .analysis import analyze, detect_strums_and_accents
 from .fretting import assign_frets
-from .model import INSTRUMENTS, STYLES, Score
+from .model import INSTRUMENTS, STYLES, ArrangeExtras, Score
 from .render.lilypond import render_pdf
 from .render.musicxml import write_musicxml
 from .render.text import to_text
@@ -27,6 +27,7 @@ class Options:
     instrument: str = "ukulele"
     mode: str = "ukulele"           # "ukulele": transcribe a ukulele recording; "arrange": any music
     style: str = "fingerstyle"      # arrangement style for mode "arrange" (see arrange.STYLES)
+    extras: ArrangeExtras = field(default_factory=ArrangeExtras)   # difficulty and extras for mode "arrange"
     beats_per_bar: int = 0          # 0 = detect 3/4 or 4/4
     tempo_hint: Optional[float] = None
     sensitivity: float = 0.5
@@ -90,7 +91,8 @@ def _transcribe(source: str, out_dir: Path, opts: Options, log: Callable[[str], 
         from .arrange import arrange
 
         log(f"Arranging for ukulele: {STYLES.get(opts.style, opts.style)}")
-        bars, info = arrange(m.audio, inst, opts.style, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log)
+        bars, info = arrange(m.audio, inst, opts.style, opts.beats_per_bar, opts.tempo_hint, opts.sensitivity, log,
+                             extras=opts.extras)
         an = Analysis(notes=info["melody"], activations=info["activations"], act_fps=info["act_fps"],
                       chroma=info["chroma"], onset_env=info["onset_env"], eighths=None, tempo=info["tempo"],
                       downbeats=[])
