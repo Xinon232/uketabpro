@@ -9,7 +9,7 @@ Turn a ukulele video, an audio file or a YouTube link into a playable **tab with
 ties and rests under the fret numbers, chord names, strum arrows and tremolo marks.
 
 It also **arranges any other music for ukulele** (a band, a piano, a singer): it finds the tune and the
-chords, moves them to a key that is easy on the ukulele and writes a fingerstyle arrangement (tune on top
+chords, keeps the song's key and writes a fingerstyle arrangement (tune on top
 of a picked accompaniment), a simple chord-melody, the melody alone, or chords with strumming.
 
 Runs on **Windows, Linux and macOS** (Apple Silicon), completely offline (only YouTube links need the internet). No account,
@@ -63,7 +63,7 @@ Paste a YouTube link or pick a video/audio file, choose where to save, click **M
 | Choice | What you get |
 |---|---|
 | Ukulele recording | A transcription: exactly what the ukulele in the recording plays. |
-| Any music | An arrangement for ukulele of a song played by other instruments or sung. Pick the style: **Fingerstyle** (default: the tune on top of a picked accompaniment - see below), **Chord-melody (simple)** (the tune with a chord shape on beat 1 and at chord changes), **Melody only**, or **Chords + strumming** (chord shapes with a strum pattern from the song's rhythm). If the song's key is awkward on the ukulele (Eb, Ab, ...) it is moved to an easy one and the sheet tells you which capo fret plays along with the recording. |
+| Any music | An arrangement for ukulele of a song played by other instruments or sung. Pick the style: **Fingerstyle** (default: the tune on top of a picked accompaniment - see below), **Chord-melody (simple)** (the tune with a chord shape on beat 1 and at chord changes), **Melody only**, or **Chords + strumming** (chord shapes with a strum pattern from the song's rhythm). The arrangement always stays in the song's key, so you can play along with the recording (only the tune's octave is chosen to fit the fretboard). |
 
 **Fingerstyle** arranges the way ukulele arrangers do: the tune is always the top note; a thumb bass goes under
 melody notes on the beat and the full chord under beat 1; while the tune holds a note the fingers keep picking

@@ -202,7 +202,7 @@ def test_whole_arrangement_with_extras(difficulty):
     for inst in (UKE, LOWG):
         x = ArrangeExtras(difficulty=difficulty, vary_repeats=True, intro_riff=True, rich_chords=True)
         bars, info = AR.arrange(y, inst, style="fingerstyle", log=lambda m: None, extras=x)
-        assert bars[-1].chords[0][1] == "C" and bars[-1].events                 # ending on the home chord
+        assert bars[-1].chords[0][1] == "Eb" and bars[-1].events                # ending on the home chord (key kept)
         for b in bars:
             for e in b.events:
                 assert all(inst.lowest <= n.pitch <= inst.highest for n in e.notes)

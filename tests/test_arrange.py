@@ -69,7 +69,8 @@ def test_labels_and_shapes():
     assert all(n.pitch % 12 in (0, 4, 7) for n in v)
 
 
-def test_awkward_key_is_moved_to_an_easy_one():
+def test_easiest_key_helper():
+    # (helper only: arrangements always keep the song's key)
     semis, octv = AR.choose_transposition([70, 75, 77, 72], ["Eb", "Bb", "Cm", "Ab"], UKE, "chordmelody")
     new = {AR.transpose_label(c, semis) for c in ["Eb", "Bb", "Cm", "Ab"]}
     assert new <= {"C", "G", "Am", "F", "D", "A", "Bm", "Em", "Dm"}
@@ -124,7 +125,7 @@ def test_pipeline_any_music_mode(tmp_path, eb_song):
                                                          formats=["json", "txt", "musicxml"]), log=lambda m: None)
     sc = res.score
     assert sc.arrangement == "chord-melody"
-    assert sc.key != "Eb major" and any("capo" in w for w in res.warnings)
+    assert sc.key == "Eb major" and not any("capo" in w for w in res.warnings)   # the key is always kept
     assert all(n.fret is not None for b in sc.bars for e in b.events for n in e.notes)
     assert Score.from_dict(sc.to_dict()).arrangement == "chord-melody"
     assert "arrangement" in res.files["txt"].read_text()
@@ -141,7 +142,7 @@ def test_chord_spelling_follows_the_key():
     assert chord_shape("Db", UKE) == chord_shape("C#", UKE)
 
 
-def test_easy_chords_win_for_a_capo_one_song():
+def test_easiest_key_helper_capo_one_song():
     # Db Fm Gb Ab (Brooklyn Baby, played as C Em F G with a capo on fret 1)
     chords = ["Db"] * 30 + ["Fm"] * 20 + ["Gb"] * 25 + ["Ab"] * 15
     chords = [c.replace("Db", "C#").replace("Gb", "F#") for c in chords]

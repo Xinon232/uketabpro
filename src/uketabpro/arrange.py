@@ -196,8 +196,10 @@ def transpose_label(label: str, semis: int) -> str:
     return label
 
 
-def choose_transposition(melody: List[int], chords: List[str], inst: Instrument, style: str) -> Tuple[int, int]:
-    """Return (semitone shift of the key, extra octave shift of the melody) that suits the ukulele best.
+def choose_transposition(melody: List[int], chords: List[str], inst: Instrument, style: str,
+                         shifts=range(-6, 7)) -> Tuple[int, int]:
+    """Return (semitone shift of the key, extra octave shift of the melody) that suits the ukulele best,
+    trying the key shifts in `shifts` (arrangements pass (0,): the song's key is always kept).
 
     `chords` has one entry per chord played, so the song's main chords weigh most. A few melody notes outside
     the fretboard are acceptable (they are moved by an octave), most of the tune should fit.
@@ -208,7 +210,7 @@ def choose_transposition(melody: List[int], chords: List[str], inst: Instrument,
     counts = Counter(chords)
     total = max(1, sum(counts.values()))
     best, best_cost = (0, 0), 1e9
-    for semis in range(-6, 7):
+    for semis in shifts:
         chord_cost = sum(n * _shape_cost(transpose_label(c, semis), inst) for c, n in counts.items()) / total
         for octv in (-24, -12, 0, 12):
             if style == "chords":
@@ -583,7 +585,8 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
 
     # one chord label per slot for lookup
     flat_labels = [lab for bar in chords for _, lab in bar]
-    semis, octv = choose_transposition([x.pitch for x in mel], flat_labels, inst, style)
+    # the song's key is always kept (only the tune's octave is chosen to fit the fretboard)
+    semis, octv = choose_transposition([x.pitch for x in mel], flat_labels, inst, style, shifts=(0,))
     new_key = (ROOTS[(ROOTS.index(key[0]) + semis) % 12], key[1])
     if semis:
         from .analysis import spell
