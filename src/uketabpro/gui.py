@@ -60,7 +60,7 @@ class App:
         self.msgs: "queue.Queue[tuple]" = queue.Queue()
         self.result = None
         root.title(f"UkeTabPro {__version__}")
-        root.minsize(640, 760)
+        root.minsize(640, 810)
         self._images = []  # keep references, Tk does not
         self._set_icon(root)
         self._header(root)
@@ -170,6 +170,7 @@ class App:
         ttk.Label(xf, textvariable=hint_var, foreground="#666").grid(
             row=2 + (len(EXTRAS) - 1) // 3, column=0, columnspan=3, sticky="w", pady=(4, 0))
         self.inst.trace_add("write", lambda *a: self._mode_changed())
+        self.difficulty.trace_add("write", lambda *a: self._mode_changed())
 
         bar = ttk.Frame(frm)
         bar.grid(row=8, column=0, columnspan=3, sticky="ew", pady=4)
@@ -210,7 +211,9 @@ class App:
         self.go.configure(text="Make arrangement" if arranging else "Make tab")
         if hasattr(self, "extra_boxes"):
             reentrant = self.inst.get() == "ukulele"            # high G
-            only = {"campanella": reentrant, "bass_line": self.inst.get() == "ukulele-lowg"}
+            low_g = self.inst.get() == "ukulele-lowg"
+            only = {"campanella": reentrant, "bass_line": low_g, "low_bass": low_g,
+                    "easy_position": self.difficulty.get() == DIFFICULTIES["easy"]}
             for name, box in self.extra_boxes.items():
                 box.configure(state="normal" if arranging and only.get(name, True) else "disabled")
             self.diff_box.configure(state="readonly" if arranging else "disabled")

@@ -96,6 +96,11 @@ long notes get tremolo. Easy also leaves out double stops and walk-ups.
 | Vary repeated parts | off | Music heard before is played with another picking pattern the 2nd time and fuller from the 3rd time. Fewer passages can then be written with repeat signs. |
 | Intro riff (experimental) | off | Stretches of 2+ bars without singing follow the top line of the instruments when it clearly stands out and moves. |
 | Richer chords (experimental) | off | sus4 (resolving to major), add9 and maj7 only where the accompaniment clearly sounds that note. |
+| Plan hand positions | on | Fingerings are chosen for whole phrases at once, so the hand stays in one place instead of bouncing between fret 1 and fret 8. |
+| Free the hand at leaps | on | Next to a fast jump up or down the neck, the pressed chord notes are left out (the tune and open strings stay), so the hand has time to move. |
+| Easy: first position | on | On Easy, whole phrases are moved an octave where that puts them in frets 0-5; single notes are never moved alone, so the tune keeps its shape. |
+| Low bass only (low G) | on | Bass notes on the low G string only use frets 0-4; C, C# and D go on the C string instead. |
+| Split repeated sung notes | on | A note sung twice in a row is written twice, even when the singer joins the two without a gap. |
 
 In test songs with drums, bass, piano and a sung melody (4 songs, 4 keys, 3/4 and 4/4) the chords came out
 right in 60 of 60 bars, and 79-100% of the melody notes were found (the rest are mostly repeated notes
@@ -134,7 +139,8 @@ uketabpro tab band.mp3 --mode arrange --difficulty advanced --no-fills --vary-re
 ```
 
 Extras for `--mode arrange`: `--difficulty easy|medium|advanced`, `--no-ending`, `--no-swing-feel`, `--no-fills`,
-`--no-campanella`, `--no-bass-line`, `--no-expression`, `--vary-repeats`, `--intro-riff`, `--rich-chords`.
+`--no-campanella`, `--no-bass-line`, `--no-expression`, `--vary-repeats`, `--intro-riff`, `--rich-chords`,
+`--no-hand-planning`, `--no-free-hand`, `--no-easy-position`, `--no-low-bass`, `--no-split-repeats`.
 
 Automatic features can be switched per run: `--no-repeats`, `--no-voting`, `--no-percussive`, `--no-legato`, `--no-title-cleanup`,
 `--sections` (turn on section labels).

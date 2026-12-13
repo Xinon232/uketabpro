@@ -35,6 +35,11 @@ class Settings:
     vary_repeats: bool = False
     intro_riff: bool = False
     rich_chords: bool = False
+    hand_planning: bool = True
+    free_hand: bool = True
+    easy_position: bool = True
+    low_bass: bool = True
+    split_repeats: bool = True
     output_dir: str = ""
     lilypond_path: str = ""
 

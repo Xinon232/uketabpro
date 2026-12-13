@@ -29,7 +29,7 @@ MEL_LO, MEL_HI = 55, 88      # where a lead melody (voice, lead instrument) usua
 # --------------------------------------------------------------------------- melody
 def extract_melody(act: Dict[str, np.ndarray], fps: float, lo: int = MEL_LO, hi: int = MEL_HI,
                    jump_cost: float = 0.12, on_thresh: float = 0.25, min_margin: float = 0.08,
-                   change_cost: float = 1.0, min_note: float = 0.15) -> List[RawNote]:
+                   change_cost: float = 1.0, min_note: float = 0.15, split_joined: bool = True) -> List[RawNote]:
     """Track the lead line through the note-activation matrix (Viterbi over pitch + silence).
 
     Prefers the highest strong voice (the melody usually sits on top), smooth motion and longer notes;
@@ -79,7 +79,12 @@ def extract_melody(act: Dict[str, np.ndarray], fps: float, lo: int = MEL_LO, hi:
             if onset[k, s] > 0.5 and onset[k, s] >= onset[max(0, k - 2):k + 3, s].max():
                 # a real re-attack: the sound dips just before it (a held note with vibrato does not)
                 seg_level = np.median(note[f:g + 1, s])
-                if k - cuts[-1] >= min_len and note[max(f, k - 4):k + 1, s].min() < 0.6 * seg_level:
+                dip = note[max(f, k - 4):k + 1, s].min() < 0.6 * seg_level
+                # a sharp new attack (the onset rises from almost nothing) also counts when the sound hardly
+                # dips: singers often join repeated notes without a gap
+                sharp = split_joined and onset[k, s] > 0.75 and onset[max(f, k - 8):k - 1, s].min() < 0.15 and \
+                    note[max(f, k - 4):k + 1, s].min() < 0.92 * seg_level
+                if k - cuts[-1] >= min_len and (dip or sharp):
                     cuts.append(k)
         cuts.append(g + 1)
         for a, z in zip(cuts[:-1], cuts[1:]):
@@ -561,7 +566,7 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
         grid.pop(0)
 
     log("Finding the melody ...")
-    mel = extract_melody(act, fps)
+    mel = extract_melody(act, fps, split_joined=x.split_repeats)
     log(f"  {len(mel)} melody notes")
     if x.intro_riff:
         riff = instrumental_line(notes, mel, grid)
@@ -600,6 +605,12 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
     tops = {k: max(q_mel[k], key=lambda x: x.amp).pitch + semis + octv for k in order}
     comfy_hi = min(inst.highest, max(p for _, p in inst.strings) + (8 if style == "fingerstyle" else 10))
     lo_t = inst.lowest + 4 if style in ("fingerstyle", "chordmelody") else inst.lowest
+    easy_pos = style == "fingerstyle" and x.level == 0 and x.easy_position
+    fit_hi, fit_lo = comfy_hi, lo_t
+    if easy_pos:
+        # easy: whole phrases are placed in first position (up to fret 5 on the top string, down to the lowest
+        # string) where they fit completely; single notes are never moved on their own, so the tune keeps its shape
+        fit_hi, fit_lo = min(comfy_hi, max(p for _, p in inst.strings) + 5), inst.lowest
     phrases: List[List[Tuple[int, int]]] = []
     for k in order:
         g = k[0] * E + k[1] // 2
@@ -607,13 +618,14 @@ def arrange(audio: np.ndarray, inst: Instrument, style: str = "fingerstyle", bea
             phrases[-1].append(k)
         else:
             phrases.append([k])
-    target = (lo_t + comfy_hi) / 2
+    target = (fit_lo + fit_hi) / 2
     for ph in phrases:
         ps = np.array([tops[k] for k in ph])
-        best = min((-np.mean((ps + sh >= lo_t) & (ps + sh <= comfy_hi)), abs(np.median(ps + sh) - target), sh)
+        best = min(((-np.mean((ps + sh >= inst.lowest) & (ps + sh <= comfy_hi)) if easy_pos else 0.0),  # no folding
+                    -np.mean((ps + sh >= fit_lo) & (ps + sh <= fit_hi)), abs(np.median(ps + sh) - target), sh)
                    for sh in (-24, -12, 0, 12, 24))
         for k in ph:
-            tops[k] += best[2]
+            tops[k] += best[-1]
     for k in order:
         while tops[k] < inst.lowest:
             tops[k] += 12

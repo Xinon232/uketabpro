@@ -32,7 +32,8 @@ def test_defaults_are_the_recommended_set():
 
     x = ArrangeExtras()
     on = {n for n, *_ in EXTRAS if getattr(x, n)}
-    assert on == {"ending", "swing_feel", "fills", "campanella", "bass_line", "expression"}
+    assert on == {"ending", "swing_feel", "fills", "campanella", "bass_line", "expression",
+                  "hand_planning", "free_hand", "easy_position", "low_bass", "split_repeats"}
     assert x.difficulty == "medium" and x.level == 1
     s = Settings()
     assert s.instrument == "ukulele" and extras_from(s) == x          # high G by default

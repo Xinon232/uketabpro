@@ -68,7 +68,7 @@ def _tones(label: str) -> Tuple[int, int, frozenset]:
 
 
 @lru_cache(maxsize=4096)
-def voicings(top: int, label: str, strings: Tuple[int, ...], max_fret: int = 12) -> List[Tuple[float, Voicing]]:
+def voicings(top: int, label: str, strings: Tuple[int, ...], max_fret: int = 12, wide: bool = False) -> List[Tuple[float, Voicing]]:
     """Hand positions with `top` as highest note and chord tones under it, best first.
 
     Always contains at least the melody note alone (when it can be played at all).
@@ -109,7 +109,19 @@ def voicings(top: int, label: str, strings: Tuple[int, ...], max_fret: int = 12)
             notes.sort(key=lambda n: (n[0] == ms, n[2]))                 # accompaniment low->high, melody last
             out.append((cost, tuple(notes)))
     out.sort(key=lambda x: x[0])
-    return out[:12]
+    if not wide:
+        return out[:12]
+    # for whole-phrase planning: also the best shapes in every hand position (by melody string), so a chord
+    # can be played up the neck when the tune is up there
+    keep = out[:12]
+    seen = {}
+    for c, v in out[12:]:
+        pos = min((f for _, f, _ in v if f > 0), default=0)
+        k = (v[-1][0], pos)
+        if seen.get(k, 0) < 2:
+            seen[k] = seen.get(k, 0) + 1
+            keep.append((c, v))
+    return keep
 
 
 def _position(v: Voicing) -> Optional[float]:
@@ -131,6 +143,72 @@ def _pick(cands: List[Tuple[float, Voicing]], prev_pos: Optional[float], melody_
 
 
 TEXTURES = ("sparse", "pick", "strum")
+
+
+def _shift_cost(prev: Voicing, v: Voicing, dt: float) -> float:
+    """How hard it is for the fretting hand to get from shape `prev` to shape `v` in `dt` seconds.
+    Free inside one hand position (4 frets, one finger per fret); outside it the cost grows with the distance
+    and with how little time there is (a jump over a half note or a rest is easy, in an 8th it is not)."""
+    pf = [f for _, f, _ in prev if f > 0]
+    nf = [f for _, f, _ in v if f > 0]
+    if not pf or not nf:
+        return 0.0                                   # open strings: the hand is free to move
+    out = max(0, max(nf) - (min(pf) + 3)) + max(0, (max(pf) - 3) - min(nf))
+    if out == 0:
+        return 0.0
+    speed = min(3.0, 0.6 / max(dt, 0.1))
+    return (0.5 + 0.5 * out) * speed
+
+
+def _limit_cost(v: Voicing, level: int) -> float:
+    """Easy stays in first position (frets 0-4), medium mostly below fret 7, advanced anywhere."""
+    top = max((f for _, f, _ in v), default=0)
+    return (2.0 * max(0, top - 4), 1.0 * max(0, top - 7), 0.0)[level]
+
+
+def plan_positions(melody: Dict[int, Tuple[int, int]], chord_at: List[Optional[str]], strings: Tuple[int, ...],
+                   tempo: float, level: int = 1) -> Dict[int, Voicing]:
+    """Hand shape for every tune note, chosen for the whole tune at once (Viterbi): shape difficulty + how
+    hard every move is. Unlike choosing note by note, this sees that a phrase goes up to fret 8 again two
+    notes later and keeps the hand up there instead of bouncing between fret 1 and fret 8."""
+    eighth = 30.0 / tempo
+    keys = sorted(melody)
+    if not keys:
+        return {}
+    cands: List[List[Tuple[float, Voicing]]] = []
+    for g in keys:
+        p = melody[g][0]
+        lab = chord_at[g] if g < len(chord_at) else None
+        c = voicings(p, lab or "", strings, wide=True) if lab else []
+        if not c:
+            c = voicings(p, "", strings, wide=True)
+        cands.append([(cost + _limit_cost(v, level), v) for cost, v in c] or [(0.0, ())])
+    INF = 1e18
+    score = [cv[0] for cv in cands[0]]
+    back: List[List[int]] = [[-1] * len(cands[0])]
+    for i in range(1, len(keys)):
+        dt = (keys[i] - keys[i - 1]) * eighth
+        row, brow = [], []
+        for c, v in cands[i]:
+            best, bj = INF, -1
+            for j, (_, pv) in enumerate(cands[i - 1]):
+                t = score[j] + _shift_cost(pv, v, dt) if v and pv else score[j]
+                if v and pv and v[-1][0] == pv[-1][0]:
+                    t -= 0.2                         # same string as the last tune note: legato is possible
+                if t < best:
+                    best, bj = t, j
+            row.append(best + c)
+            brow.append(bj)
+        score = row
+        back.append(brow)
+    j = min(range(len(score)), key=lambda k: score[k])
+    out: Dict[int, Voicing] = {}
+    for i in range(len(keys) - 1, -1, -1):
+        v = cands[i][j][1]
+        if v:
+            out[keys[i]] = v
+        j = back[i][j]
+    return out
 
 
 def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optional[str]], beats_per_bar: int,
@@ -175,6 +253,7 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
         return p_ if len(p_) == E else ["B" if e % 2 == 0 else "M" for e in range(E)]
 
     shuffle_strum = swing and x.swing_feel
+    plan = plan_positions(melody, chord_at, strings, tempo, level) if x.hand_planning else {}
     out: Dict[int, Event] = {}
     mel_at: Dict[int, Tuple[int, int, int]] = {}     # 8th index -> melody (string, fret, pitch) as played
 
@@ -209,7 +288,9 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
             # staying on the string of the previous melody note makes hammer-ons, pull-offs and slides possible
             if prev_mel_string is not None:
                 cands = [(c - (0.4 if v[-1][0] == prev_mel_string else 0), v) for c, v in cands]
-            v = _pick(cands, pos) if cands else None
+            v = plan.get(g)
+            if v is None:
+                v = _pick(cands, pos) if cands else None
             if v is None:
                 v = _pick(voicings(p, "", strings), pos)
             if v is None:
@@ -320,10 +401,34 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
         _add_fills(out, melody, mel_at, chord_at, textures, E, inst, key, level,
                    campanella=x.campanella and strings[0] > strings[1], bar_text=bar_text, stats=stats)
     if x.bass_line and strings[0] < strings[1]:
-        _add_bass(out, chord_at, bass_at, textures, E, inst, level)
+        _add_bass(out, chord_at, bass_at, textures, E, inst, level, x.low_bass)
     if x.expression:
         _add_expression(out, melody, mel_at, textures, E, tempo, level, base_name, bar_text)
+    if x.free_hand:
+        _free_hand(out, E, tempo)
     return out
+
+
+def _free_hand(out: Dict[int, Event], E: int, tempo: float) -> None:
+    """Before and after a fast leap of the hand (5+ frets in an 8th note), leave out the fretted chord notes
+    of the neighbouring chord (open strings and the tune stay): the hand is then free to move in time."""
+    eighth = 30.0 / tempo
+    keys = sorted(g for g, ev in out.items() if any(n.fret for n in ev.notes))
+    for a, b in zip(keys, keys[1:]):
+        if (b - a) * eighth >= 0.35:
+            continue
+        ea, eb = out[a], out[b]
+        fa = [n.fret for n in ea.notes if n.fret and not n.harmonic]
+        fb = [n.fret for n in eb.notes if n.fret and not n.harmonic]
+        if not fa or not fb or abs(min(fa) - min(fb)) < 5:
+            continue
+        for ev in (ea, eb):
+            if len(ev.notes) < 2:
+                continue
+            top = max(ev.notes, key=lambda n: (n.amp, n.pitch))
+            keep = [n for n in ev.notes if n is top or n.fret == 0]
+            if len(keep) < len(ev.notes):
+                ev.notes = sorted(keep, key=lambda n: n.pitch)
 
 
 def _double_stop(top: Tuple[int, int, int], under: List[Tuple[int, int, int]]) -> List[Tuple[int, int, int]]:
@@ -573,7 +678,8 @@ def _add_fills(out: Dict[int, Event], melody, mel_at, chord_at, textures, E: int
     return placed
 
 
-def _add_bass(out: Dict[int, Event], chord_at, bass_at, textures, E: int, inst: Instrument, level: int) -> None:
+def _add_bass(out: Dict[int, Event], chord_at, bass_at, textures, E: int, inst: Instrument, level: int,
+              low_only: bool = True) -> None:
     """Low G tuning: the thumb plays the bass of the recording (or the chord root when the bass is unclear)
     on the low G string: on beat 1 (easy), beats 1 and 3 (medium) or every beat (advanced)."""
     low = inst.strings[0][1]
@@ -596,7 +702,7 @@ def _add_bass(out: Dict[int, Event], chord_at, bass_at, textures, E: int, inst: 
             continue                                   # the tune is on the G string here
         fr = [n.fret for n in others if n.fret]
         best = None
-        for f in range(0, 8):
+        for f in range(0, 5 if low_only else 8):
             if (low + f) % 12 != pc:
                 continue
             if f and fr and max(fr + [f]) - min(fr + [f]) > 3:
@@ -605,11 +711,29 @@ def _add_bass(out: Dict[int, Event], chord_at, bass_at, textures, E: int, inst: 
                 continue
             if best is None or f < best:
                 best = f
-        if best is None:
+        if best is None and not low_only:
             # the bass note is already the lowest note on another string (e.g. C on the open C string):
             # leave the low G string out so that note is the bass
             if ev is not None and others and min(others, key=lambda n: n.pitch).pitch % 12 == pc:
                 ev.notes = others
+            continue
+        if best is None:
+            # C, C# or D: not on the low G string below the C string - play it on the C string (frets 0-2) and
+            # leave the low G string out, so it is the lowest note
+            c_op = inst.strings[1][1]
+            fc = next((f for f in range(0, 3) if (c_op + f) % 12 == pc), None)
+            rest = [n for n in others if n.string != 1]
+            if fc is None or any(n.pitch <= c_op + fc for n in rest) or \
+                    (ev is not None and any(n.string == 1 and n.amp > 0.6 for n in ev.notes)):
+                continue
+            fr2 = [n.fret for n in rest if n.fret] + ([fc] if fc else [])
+            if fr2 and max(fr2) - min(fr2) > 3:
+                continue
+            bass = Note(pitch=c_op + fc, string=1, fret=fc, amp=0.45)
+            if ev is None:
+                out[g] = Event(slot=0, notes=[bass])
+            else:
+                ev.notes = [bass] + rest
             continue
         bass = Note(pitch=low + best, string=0, fret=best, amp=0.45)
         if ev is None:

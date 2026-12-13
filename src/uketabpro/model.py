@@ -57,6 +57,11 @@ EXTRAS: List[Tuple[str, str, str, bool]] = [
     ("vary_repeats", "Vary repeated parts", "repeats are played differently (no repeat signs then)", False),
     ("intro_riff", "Intro riff (experimental)", "parts without singing follow the loudest instrument line", False),
     ("rich_chords", "Richer chords (experimental)", "sus4, add9 and maj7 where the recording has them", False),
+    ("hand_planning", "Plan hand positions", "fingerings are chosen for whole phrases, so the hand stays in place", True),
+    ("free_hand", "Free the hand at leaps", "next to a big jump up the neck only the tune and open strings sound", True),
+    ("easy_position", "Easy: first position", "on Easy, whole phrases are moved to frets 0-5 (the tune keeps its shape)", True),
+    ("low_bass", "Low bass only (low G)", "bass notes only on frets 0-4 of the low G string (C, C#, D on the C string)", True),
+    ("split_repeats", "Split repeated sung notes", "a note sung twice in a row is written twice, even without a gap", True),
 ]
 
 
@@ -72,6 +77,11 @@ class ArrangeExtras:
     vary_repeats: bool = False
     intro_riff: bool = False
     rich_chords: bool = False
+    hand_planning: bool = True
+    free_hand: bool = True
+    easy_position: bool = True
+    low_bass: bool = True
+    split_repeats: bool = True
 
     @property
     def level(self) -> int:
