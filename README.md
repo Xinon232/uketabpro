@@ -58,6 +58,10 @@ uketabpro
 
 Paste a YouTube link or pick a video/audio file, choose where to save, click **Make tab**.
 
+The window shows only the main choices: *Ukulele recording* or *Any music*, the ukulele tuning and the
+difficulty. Everything else (arrangement style, beats per bar, note sensitivity, title, tempo, the clean-up
+switches and the Any music extras) is in **Settings...**, in three tabs, with **Reset to defaults**.
+
 **What is in the recording?** (always starts at *Ukulele recording*)
 
 | Choice | What you get |
@@ -80,7 +84,7 @@ chords with the tune on top (with chucks on 2 and 4 when the drums play a backbe
 on one string become hammer-ons (H), pull-offs (P) or slides, long tune notes get a 3rd or 6th underneath, and
 chord changes after a pause get a short walk-up run into the new bass note.
 
-**Extras for Any music** (switches in the window and on the command line; the preset is recommended).
+**Extras for Any music** (switches in **Settings... > Any music extras** and on the command line; the preset is recommended).
 *Difficulty* (Easy / Medium / Advanced, default Medium) decides how much of the switched-on extras goes in:
 how often fills come and how long they are, how many hammer-ons/pull-offs, how many bass notes, whether
 long notes get tremolo. Easy also leaves out double stops and walk-ups.
@@ -114,7 +118,7 @@ strings and frets the tab uses, in both modes (for "Any music" a low G string gi
 tempo and the notes are written as straight 8ths (the usual way to write swung music); MusicXML files carry the swing
 ratio, so notation programs play them back swung.
 
-**Automatic clean-up** (switches in the window; the preset is recommended):
+**Automatic clean-up** (switches in **Settings... > Clean-up**; the preset is recommended):
 
 | Switch | Default | What it does |
 |---|---|---|
@@ -191,7 +195,7 @@ above; Chord-melody (simple) only puts a chord shape under the tune at each chor
 - Transcription is best on solo ukulele recordings (use *Any music* for everything else). Singing, other instruments or heavy effects reduce accuracy.
 - Slow songs with many 16th notes and fast songs with 8th notes can look identical to a computer
   (for example 67 BPM vs 134 BPM). If the tab has twice or half the expected number of bars, set the
-  tempo (field in the window, or `--tempo`).
+  tempo (field in **Settings... > General**, or `--tempo`).
 - Chord names come from the notes that sound, so a melody note on top of a chord can produce a different
   name than an arranger would write (for example Dm where the arranger writes G7).
 - Only 3/4 and 4/4 are detected automatically; set other time signatures with `--beats`. Bars that

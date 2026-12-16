@@ -60,10 +60,12 @@ class App:
         self.msgs: "queue.Queue[tuple]" = queue.Queue()
         self.result = None
         root.title(f"UkeTabPro {__version__}")
-        root.minsize(640, 810)
+        root.minsize(600, 480)
         self._images = []  # keep references, Tk does not
         self._set_icon(root)
         self._header(root)
+        self._dlg = None          # the Settings window while it is open
+        self._make_vars()
 
         pad = {"padx": 8, "pady": 4}
         frm = ttk.Frame(root, padding=10)
@@ -80,143 +82,202 @@ class App:
         ttk.Entry(frm, textvariable=self.out).grid(row=3, column=0, columnspan=2, sticky="ew", **pad)
         ttk.Button(frm, text="Choose...", command=self.browse_out).grid(row=3, column=2, **pad)
 
+        # the important choices; everything else is in Settings
         kind = ttk.LabelFrame(frm, text="What is in the recording?", padding=8)
         kind.grid(row=4, column=0, columnspan=3, sticky="ew", pady=6)
-        kind.columnconfigure(2, weight=1)
-        self.mode = tk.StringVar(value="ukulele")       # always starts at "Ukulele recording"
+        kind.columnconfigure(1, weight=1)
         ttk.Radiobutton(kind, text="Ukulele recording", value="ukulele", variable=self.mode,
                         command=self._mode_changed).grid(row=0, column=0, sticky="w")
         ttk.Label(kind, text="a ukulele plays: the tab shows exactly what it plays", foreground="#666").grid(
-            row=0, column=1, columnspan=2, sticky="w", padx=(10, 0))
+            row=0, column=1, sticky="w", padx=(10, 0))
         ttk.Radiobutton(kind, text="Any music", value="arrange", variable=self.mode,
                         command=self._mode_changed).grid(row=1, column=0, sticky="w")
-        ttk.Label(kind, text="band, piano, singer ...: a new ukulele version, as", foreground="#666").grid(
-            row=1, column=1, sticky="w", padx=(10, 6))
+        ttk.Label(kind, text="band, piano, singer ...: a new ukulele version of the song", foreground="#666").grid(
+            row=1, column=1, sticky="w", padx=(10, 0))
         # the tuning is always the player's choice (used for both modes; never guessed from the recording)
         ttk.Label(kind, text="Ukulele tuning").grid(row=2, column=0, sticky="w", pady=(8, 0))
         tun = ttk.Frame(kind)
-        tun.grid(row=2, column=1, columnspan=2, sticky="w", padx=(10, 0), pady=(8, 0))
-        inst = self.settings.instrument if self.settings.instrument in INSTRUMENTS else "ukulele"
-        self.inst = tk.StringVar(value=inst)
+        tun.grid(row=2, column=1, sticky="w", padx=(10, 0), pady=(8, 0))
         for i, (key, text) in enumerate(TUNINGS):
             ttk.Radiobutton(tun, text=text, value=key, variable=self.inst).grid(row=0, column=i, sticky="w",
                                                                               padx=(0, 12))
-        from .model import STYLES
-
-        self.style_names = STYLES
-        style_label = STYLES.get(self.settings.arrange_style, STYLES["fingerstyle"])
-        self.style = tk.StringVar(value=style_label)
-        self.style_box = ttk.Combobox(kind, textvariable=self.style, values=list(STYLES.values()),
-                                      state="disabled", width=20)
-        self.style_box.grid(row=1, column=2, sticky="w")
-
-        opts = ttk.LabelFrame(frm, text="Options", padding=8)
-        opts.grid(row=5, column=0, columnspan=3, sticky="ew", pady=6)
-        opts.columnconfigure(3, weight=1)
-        ttk.Label(opts, text="Beats per bar").grid(row=0, column=0, sticky="w")
-        self.beats = tk.StringVar(value=str(self.settings.beats_per_bar or "auto"))
-        ttk.Combobox(opts, textvariable=self.beats, values=["auto", "2", "3", "4", "6"], state="readonly",
-                     width=5).grid(row=0, column=1, sticky="w", padx=6)
-        ttk.Label(opts, text="Title (optional)").grid(row=1, column=0, sticky="w")
-        self.title = tk.StringVar()
-        ttk.Entry(opts, textvariable=self.title).grid(row=1, column=1, sticky="ew", padx=6, pady=3)
-        ttk.Label(opts, text="Tempo BPM (optional)").grid(row=1, column=2, sticky="e")
-        self.tempo = tk.StringVar()
-        ttk.Entry(opts, textvariable=self.tempo, width=6).grid(row=1, column=3, sticky="w", padx=6)
-        ttk.Label(opts, text="Note sensitivity").grid(row=2, column=0, sticky="w")
-        self.sens = tk.DoubleVar(value=self.settings.sensitivity)
-        ttk.Scale(opts, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, columnspan=3, sticky="ew", padx=6)
-
-        auto = ttk.LabelFrame(frm, text="Automatic clean-up (the preset is recommended)", padding=8)
-        auto.grid(row=6, column=0, columnspan=3, sticky="ew", pady=6)
-        auto.columnconfigure(1, weight=1)
-        self.features = {}
-        self.feature_boxes = {}
-        for i, (name, label, hint) in enumerate(FEATURES):
-            var = tk.BooleanVar(value=bool(getattr(self.settings, name)))
-            self.features[name] = var
-            box = ttk.Checkbutton(auto, text=label, variable=var)
-            box.grid(row=i, column=0, sticky="w")
-            self.feature_boxes[name] = box
-            ttk.Label(auto, text=hint, foreground="#666").grid(row=i, column=1, sticky="w", padx=(10, 0))
-        ttk.Button(auto, text="Reset to defaults", command=self.reset_defaults).grid(
-            row=len(FEATURES), column=0, columnspan=2, sticky="e", pady=(6, 0))
-
-        # extras for "Any music" (only active in that mode); hints appear under the boxes on mouse-over
-        xf = ttk.LabelFrame(frm, text="Any music: extras (the preset is recommended)", padding=8)
-        xf.grid(row=7, column=0, columnspan=3, sticky="ew", pady=6)
-        for c in range(3):
-            xf.columnconfigure(c, weight=1)
-        top = ttk.Frame(xf)
-        top.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
-        ttk.Label(top, text="Difficulty").grid(row=0, column=0, sticky="w")
-        self.difficulty = tk.StringVar(value=DIFFICULTIES.get(self.settings.difficulty, "Medium"))
-        self.diff_box = ttk.Combobox(top, textvariable=self.difficulty, values=list(DIFFICULTIES.values()),
+        ttk.Label(kind, text="Difficulty").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        dif = ttk.Frame(kind)
+        dif.grid(row=3, column=1, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.diff_box = ttk.Combobox(dif, textvariable=self.difficulty, values=list(DIFFICULTIES.values()),
                                      state="readonly", width=10)
-        self.diff_box.grid(row=0, column=1, sticky="w", padx=6)
-        ttk.Label(top, text="sets how many fills, techniques and bass notes go in", foreground="#666").grid(
-            row=0, column=2, sticky="w", padx=(6, 0))
-        self.extras = {}
-        self.extra_boxes = {}
-        hint_var = tk.StringVar(value="")
-        for i, (name, label, hint, default) in enumerate(EXTRAS):
-            var = tk.BooleanVar(value=bool(getattr(self.settings, name, default)))
-            self.extras[name] = var
-            box = ttk.Checkbutton(xf, text=label, variable=var)
-            box.grid(row=1 + i // 3, column=i % 3, sticky="w", padx=(0, 8))
-            box.bind("<Enter>", lambda e, h=hint, l=label: hint_var.set(f"{l}: {h}"))
-            box.bind("<Leave>", lambda e: hint_var.set(""))
-            self.extra_boxes[name] = box
-        ttk.Label(xf, textvariable=hint_var, foreground="#666").grid(
-            row=2 + (len(EXTRAS) - 1) // 3, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        self.inst.trace_add("write", lambda *a: self._mode_changed())
-        self.difficulty.trace_add("write", lambda *a: self._mode_changed())
+        self.diff_box.grid(row=0, column=0, sticky="w")
+        ttk.Label(dif, text="Any music only", foreground="#666").grid(row=0, column=1, sticky="w", padx=(8, 0))
 
         bar = ttk.Frame(frm)
-        bar.grid(row=8, column=0, columnspan=3, sticky="ew", pady=4)
-        bar.columnconfigure(0, weight=1)
+        bar.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 4))
+        bar.columnconfigure(1, weight=1)
+        ttk.Button(bar, text="Settings...", command=self.open_settings).grid(row=0, column=0, padx=(0, 8))
         style = ttk.Style(root)
         try:
             style.configure("Wood.Horizontal.TProgressbar", background=ACCENT, troughcolor="#efe6d8")
         except Exception:
             pass
         self.progress = ttk.Progressbar(bar, mode="determinate", maximum=1.0, style="Wood.Horizontal.TProgressbar")
-        self.progress.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.progress.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.go = tk.Button(bar, text="Make tab", command=self.start, bg=ACCENT, fg=ACCENT_TEXT,
                             activebackground=ACCENT_ACTIVE, activeforeground=ACCENT_TEXT,
                             font=("TkDefaultFont", 10, "bold"), relief="flat", padx=16, pady=4,
                             cursor="hand2", disabledforeground="#8a6a4a")
-        self.go.grid(row=0, column=1)
+        self.go.grid(row=0, column=2)
         self.open_btn = ttk.Button(bar, text="Open result", command=self.open_result, state="disabled")
-        self.open_btn.grid(row=0, column=2, padx=(6, 0))
+        self.open_btn.grid(row=0, column=3, padx=(6, 0))
 
         self.lily_btn = ttk.Button(bar, text="Get LilyPond (for PDF)", command=self.get_lilypond)
         from .render.lilypond import find_lilypond
 
         if not find_lilypond(self.settings.lilypond_path or None):
-            self.lily_btn.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            self.lily_btn.grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
-        self.log = tk.Text(frm, height=7, wrap="word", state="disabled")
-        self.log.grid(row=9, column=0, columnspan=3, sticky="nsew")
-        frm.rowconfigure(9, weight=1)
+        self.log = tk.Text(frm, height=8, wrap="word", state="disabled")
+        self.log.grid(row=6, column=0, columnspan=3, sticky="nsew")
+        frm.rowconfigure(6, weight=1)
+        self.inst.trace_add("write", lambda *a: self._mode_changed())
+        self.difficulty.trace_add("write", lambda *a: self._mode_changed())
         root.after(100, self.poll)
         self._mode_changed()
 
+    def _make_vars(self):
+        """Every choice as a Tk variable: the main window shows mode, tuning and difficulty, the Settings window
+        the rest (the variables live on while that window is closed)."""
+        tk = self.tk
+        s = self.settings
+        from .model import STYLES
+
+        self.mode = tk.StringVar(value="ukulele")       # always starts at "Ukulele recording"
+        self.inst = tk.StringVar(value=s.instrument if s.instrument in INSTRUMENTS else "ukulele")
+        self.difficulty = tk.StringVar(value=DIFFICULTIES.get(s.difficulty, "Medium"))
+        self.style_names = STYLES
+        self.style = tk.StringVar(value=STYLES.get(s.arrange_style, STYLES["fingerstyle"]))
+        self.beats = tk.StringVar(value=str(s.beats_per_bar or "auto"))
+        self.title = tk.StringVar()
+        self.tempo = tk.StringVar()
+        self.sens = tk.DoubleVar(value=s.sensitivity)
+        self.features = {name: tk.BooleanVar(value=bool(getattr(s, name))) for name, *_ in FEATURES}
+        self.extras = {name: tk.BooleanVar(value=bool(getattr(s, name, default)))
+                       for name, _, _, default in EXTRAS}
+        self.feature_boxes = {}
+        self.extra_boxes = {}
+        self.style_box = None
+
+    # ------------------------------------------------------------------ settings window
+    def open_settings(self):
+        """All other options in one window with tabs, so the main window stays small."""
+        tk, ttk = self.tk, self.ttk
+        if self._dlg is not None and self._dlg.winfo_exists():
+            self._dlg.lift()
+            self._dlg.focus_set()
+            return
+        d = tk.Toplevel(self.root)
+        self._dlg = d
+        d.title("Settings")
+        d.transient(self.root)
+        d.resizable(True, True)
+        d.protocol("WM_DELETE_WINDOW", self.close_settings)
+        nb = ttk.Notebook(d)
+        nb.pack(fill="both", expand=True, padx=10, pady=(10, 4))
+
+        # --- General
+        g = ttk.Frame(nb, padding=10)
+        nb.add(g, text="General")
+        g.columnconfigure(1, weight=1)
+        ttk.Label(g, text="Any music style").grid(row=0, column=0, sticky="w")
+        self.style_box = ttk.Combobox(g, textvariable=self.style, values=list(self.style_names.values()),
+                                      state="readonly", width=20)
+        self.style_box.grid(row=0, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(g, text="Beats per bar").grid(row=1, column=0, sticky="w")
+        ttk.Combobox(g, textvariable=self.beats, values=["auto", "2", "3", "4", "6"], state="readonly",
+                     width=5).grid(row=1, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(g, text="Note sensitivity").grid(row=2, column=0, sticky="w")
+        ttk.Scale(g, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Separator(g).grid(row=3, column=0, columnspan=2, sticky="ew", pady=8)
+        ttk.Label(g, text="For the next song only:", foreground="#666").grid(row=4, column=0, columnspan=2,
+                                                                            sticky="w")
+        ttk.Label(g, text="Title (optional)").grid(row=5, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.title).grid(row=5, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Label(g, text="Tempo BPM (optional)").grid(row=6, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.tempo, width=6).grid(row=6, column=1, sticky="w", padx=6, pady=3)
+
+        # --- Clean-up
+        c = ttk.Frame(nb, padding=10)
+        nb.add(c, text="Clean-up")
+        ttk.Label(c, text="The preset is recommended.", foreground="#666").grid(row=0, column=0, columnspan=2,
+                                                                               sticky="w", pady=(0, 4))
+        self.feature_boxes = {}
+        for i, (name, label, hint) in enumerate(FEATURES):
+            box = ttk.Checkbutton(c, text=label, variable=self.features[name])
+            box.grid(row=i + 1, column=0, sticky="w")
+            self.feature_boxes[name] = box
+            ttk.Label(c, text=hint, foreground="#666", wraplength=330).grid(row=i + 1, column=1, sticky="w",
+                                                                           padx=(10, 0))
+
+        # --- Any music extras (hint for the box under the mouse at the bottom)
+        x = ttk.Frame(nb, padding=10)
+        nb.add(x, text="Any music extras")
+        x.columnconfigure(0, weight=1)
+        x.columnconfigure(1, weight=1)
+        ttk.Label(x, text="The preset is recommended. Difficulty (in the main window) sets how much of them "
+                          "goes in.", foreground="#666", wraplength=520).grid(row=0, column=0, columnspan=2,
+                                                                             sticky="w", pady=(0, 4))
+        hint_var = tk.StringVar(value="Point at a switch to see what it does.")
+        self.extra_boxes = {}
+        for i, (name, label, hint, default) in enumerate(EXTRAS):
+            box = ttk.Checkbutton(x, text=label, variable=self.extras[name])
+            box.grid(row=1 + i // 2, column=i % 2, sticky="w", padx=(0, 12))
+            box.bind("<Enter>", lambda e, h=hint, l=label: hint_var.set(f"{l}: {h}"))
+            box.bind("<Leave>", lambda e: hint_var.set("Point at a switch to see what it does."))
+            self.extra_boxes[name] = box
+        ttk.Label(x, textvariable=hint_var, foreground="#666", wraplength=520).grid(
+            row=2 + (len(EXTRAS) - 1) // 2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        btns = ttk.Frame(d, padding=(10, 4, 10, 10))
+        btns.pack(fill="x")
+        ttk.Button(btns, text="Reset to defaults", command=self.reset_defaults).pack(side="left")
+        ttk.Button(btns, text="Close", command=self.close_settings).pack(side="right")
+        self._mode_changed()
+        d.update_idletasks()
+        # next to the main window, on screen
+        x0 = min(self.root.winfo_rootx() + 40, max(0, d.winfo_screenwidth() - d.winfo_reqwidth()))
+        y0 = min(self.root.winfo_rooty() + 40, max(0, d.winfo_screenheight() - d.winfo_reqheight() - 40))
+        d.geometry(f"+{x0}+{y0}")
+        d.focus_set()
+
+    def close_settings(self):
+        self._store_settings()
+        if self._dlg is not None:
+            self._dlg.destroy()
+        self._dlg = None
+        self.feature_boxes, self.extra_boxes, self.style_box = {}, {}, None
+
+    def _alive(self, w) -> bool:
+        try:
+            return w is not None and bool(w.winfo_exists())
+        except Exception:
+            return False
+
     def _mode_changed(self):
         arranging = self.mode.get() == "arrange"
-        self.style_box.configure(state="readonly" if arranging else "disabled")
+        self.go.configure(text="Make arrangement" if arranging else "Make tab")
+        self.diff_box.configure(state="readonly" if arranging else "disabled")
+        if self._alive(self.style_box):
+            self.style_box.configure(state="readonly" if arranging else "disabled")
         # these only apply to ukulele recordings
         for name in ("repeat_voting", "percussive", "legato"):
-            self.feature_boxes[name].configure(state="disabled" if arranging else "normal")
-        self.go.configure(text="Make arrangement" if arranging else "Make tab")
-        if hasattr(self, "extra_boxes"):
-            reentrant = self.inst.get() == "ukulele"            # high G
-            low_g = self.inst.get() == "ukulele-lowg"
-            only = {"campanella": reentrant, "bass_line": low_g, "low_bass": low_g,
-                    "easy_position": self.difficulty.get() == DIFFICULTIES["easy"]}
-            for name, box in self.extra_boxes.items():
+            box = self.feature_boxes.get(name)
+            if self._alive(box):
+                box.configure(state="disabled" if arranging else "normal")
+        reentrant = self.inst.get() == "ukulele"            # high G
+        low_g = self.inst.get() == "ukulele-lowg"
+        only = {"campanella": reentrant, "bass_line": low_g, "low_bass": low_g,
+                "easy_position": self.difficulty.get() == DIFFICULTIES["easy"]}
+        for name, box in self.extra_boxes.items():
+            if self._alive(box):
                 box.configure(state="normal" if arranging and only.get(name, True) else "disabled")
-            self.diff_box.configure(state="readonly" if arranging else "disabled")
 
     def reset_defaults(self):
         """Tuning, options, arrangement style and switches back to the presets (the save folder and LilyPond
@@ -243,6 +304,11 @@ class App:
             setattr(s, f, getattr(d, f))
         save_settings(s)
         self.write("Settings reset to the defaults.\n")
+
+    def _store_settings(self):
+        """The window's choices into the settings file."""
+        self._store_settings()
+        s = self.settings
 
     def _style_key(self) -> str:
         for k, v in self.style_names.items():
@@ -333,18 +399,8 @@ class App:
         if not src:
             messagebox.showinfo("UkeTabPro", "Choose a file or paste a YouTube link first.")
             return
+        self._store_settings()
         s = self.settings
-        s.instrument = self.inst.get()
-        s.beats_per_bar = 0 if self.beats.get() == "auto" else int(self.beats.get())
-        s.sensitivity = round(float(self.sens.get()), 2)
-        for name, var in self.features.items():
-            setattr(s, name, bool(var.get()))
-        s.output_dir = self.out.get().strip()
-        s.arrange_style = self._style_key()
-        for name, var in self.extras.items():
-            setattr(s, name, bool(var.get()))
-        s.difficulty = next((k for k, v in DIFFICULTIES.items() if v == self.difficulty.get()), "medium")
-        save_settings(s)
         from .config import extras_from
         from .pipeline import Options
 
