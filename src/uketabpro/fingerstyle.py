@@ -406,6 +406,9 @@ def arrange_fingerstyle(melody: Dict[int, Tuple[int, int]], chord_at: List[Optio
         _add_expression(out, melody, mel_at, textures, E, tempo, level, base_name, bar_text)
     if x.free_hand:
         _free_hand(out, E, tempo)
+    for ev in out.values():
+        if len(ev.notes) == 1 and not ev.perc:       # a single note is picked, neither strummed nor rolled
+            ev.strum, ev.roll = None, False
     return out
 
 

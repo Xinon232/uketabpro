@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import load_settings, save_settings
+from .filedialogs import can_switch_hidden, hidden_hint, pick
 from .model import DIFFICULTIES, EXTRAS, INSTRUMENTS
 
 # (settings field, label, tooltip-style explanation shown next to it)
@@ -49,6 +50,11 @@ def open_path(p: Path) -> None:
         pass
 
 
+class Cancelled(BaseException):
+    """Raised inside the running job when the user presses Cancel (not an Exception, so that no fallback in the
+    job catches it)."""
+
+
 class App:
     def __init__(self, root):
         import tkinter as tk
@@ -59,8 +65,11 @@ class App:
         self.settings = load_settings()
         self.msgs: "queue.Queue[tuple]" = queue.Queue()
         self.result = None
+        self.running = False
+        self.stop = threading.Event()
         root.title(f"UkeTabPro {__version__}")
         root.minsize(600, 480)
+        root.protocol("WM_DELETE_WINDOW", self.close)
         self._images = []  # keep references, Tk does not
         self._set_icon(root)
         self._header(root)
@@ -127,12 +136,13 @@ class App:
         self.go.grid(row=0, column=2)
         self.open_btn = ttk.Button(bar, text="Open result", command=self.open_result, state="disabled")
         self.open_btn.grid(row=0, column=3, padx=(6, 0))
+        ttk.Button(bar, text="Open folder", command=self.open_folder).grid(row=0, column=4, padx=(6, 0))
 
         self.lily_btn = ttk.Button(bar, text="Get LilyPond (for PDF)", command=self.get_lilypond)
         from .render.lilypond import find_lilypond
 
         if not find_lilypond(self.settings.lilypond_path or None):
-            self.lily_btn.grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
+            self.lily_btn.grid(row=1, column=0, columnspan=5, sticky="w", pady=(6, 0))
 
         self.log = tk.Text(frm, height=8, wrap="word", state="disabled")
         self.log.grid(row=6, column=0, columnspan=3, sticky="nsew")
@@ -158,6 +168,7 @@ class App:
         self.title = tk.StringVar()
         self.tempo = tk.StringVar()
         self.sens = tk.DoubleVar(value=s.sensitivity)
+        self.hidden = tk.BooleanVar(value=bool(s.show_hidden))
         self.features = {name: tk.BooleanVar(value=bool(getattr(s, name))) for name, *_ in FEATURES}
         self.extras = {name: tk.BooleanVar(value=bool(getattr(s, name, default)))
                        for name, _, _, default in EXTRAS}
@@ -195,13 +206,18 @@ class App:
                      width=5).grid(row=1, column=1, sticky="w", padx=6, pady=3)
         ttk.Label(g, text="Note sensitivity").grid(row=2, column=0, sticky="w")
         ttk.Scale(g, from_=0.0, to=1.0, variable=self.sens).grid(row=2, column=1, sticky="ew", padx=6, pady=3)
-        ttk.Separator(g).grid(row=3, column=0, columnspan=2, sticky="ew", pady=8)
-        ttk.Label(g, text="For the next song only:", foreground="#666").grid(row=4, column=0, columnspan=2,
+        hid = ttk.Frame(g)
+        hid.grid(row=3, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Checkbutton(hid, text="Show hidden files when browsing", variable=self.hidden,
+                        state="normal" if can_switch_hidden() else "disabled").grid(row=0, column=0, sticky="w")
+        ttk.Label(hid, text=hidden_hint(), foreground="#666").grid(row=0, column=1, sticky="w", padx=(10, 0))
+        ttk.Separator(g).grid(row=4, column=0, columnspan=2, sticky="ew", pady=8)
+        ttk.Label(g, text="For the next song only:", foreground="#666").grid(row=5, column=0, columnspan=2,
                                                                             sticky="w")
-        ttk.Label(g, text="Title (optional)").grid(row=5, column=0, sticky="w")
-        ttk.Entry(g, textvariable=self.title).grid(row=5, column=1, sticky="ew", padx=6, pady=3)
-        ttk.Label(g, text="Tempo BPM (optional)").grid(row=6, column=0, sticky="w")
-        ttk.Entry(g, textvariable=self.tempo, width=6).grid(row=6, column=1, sticky="w", padx=6, pady=3)
+        ttk.Label(g, text="Title (optional)").grid(row=6, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.title).grid(row=6, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Label(g, text="Tempo BPM (optional)").grid(row=7, column=0, sticky="w")
+        ttk.Entry(g, textvariable=self.tempo, width=6).grid(row=7, column=1, sticky="w", padx=6, pady=3)
 
         # --- Clean-up
         c = ttk.Frame(nb, padding=10)
@@ -262,7 +278,8 @@ class App:
 
     def _mode_changed(self):
         arranging = self.mode.get() == "arrange"
-        self.go.configure(text="Make arrangement" if arranging else "Make tab")
+        if not self.running:
+            self.go.configure(text="Make arrangement" if arranging else "Make tab")
         self.diff_box.configure(state="readonly" if arranging else "disabled")
         if self._alive(self.style_box):
             self.style_box.configure(state="readonly" if arranging else "disabled")
@@ -290,6 +307,7 @@ class App:
         self.style.set(self.style_names[d.arrange_style])
         self.beats.set(str(d.beats_per_bar or "auto"))
         self.sens.set(d.sensitivity)
+        self.hidden.set(d.show_hidden)
         self.title.set("")
         self.tempo.set("")
         for name, var in self.features.items():
@@ -299,16 +317,27 @@ class App:
         self.difficulty.set(DIFFICULTIES[d.difficulty])
         self._mode_changed()
         s = self.settings
-        for f in ("instrument", "beats_per_bar", "sensitivity", "arrange_style", "difficulty", *self.features,
-                  *self.extras):
+        for f in ("instrument", "beats_per_bar", "sensitivity", "arrange_style", "difficulty", "show_hidden",
+                  *self.features, *self.extras):
             setattr(s, f, getattr(d, f))
         save_settings(s)
         self.write("Settings reset to the defaults.\n")
 
     def _store_settings(self):
         """The window's choices into the settings file."""
-        self._store_settings()
         s = self.settings
+        s.instrument = self.inst.get()
+        s.beats_per_bar = 0 if self.beats.get() == "auto" else int(self.beats.get())
+        s.sensitivity = round(float(self.sens.get()), 2)
+        s.show_hidden = bool(self.hidden.get())
+        for name, var in self.features.items():
+            setattr(s, name, bool(var.get()))
+        s.output_dir = self.out.get().strip()
+        s.arrange_style = self._style_key()
+        for name, var in self.extras.items():
+            setattr(s, name, bool(var.get()))
+        s.difficulty = next((k for k, v in DIFFICULTIES.items() if v == self.difficulty.get()), "medium")
+        save_settings(s)
 
     def _style_key(self) -> str:
         for k, v in self.style_names.items():
@@ -351,18 +380,24 @@ class App:
 
     # ------------------------------------------------------------------ ui helpers
     def browse_src(self):
-        from tkinter import filedialog
-
-        p = filedialog.askopenfilename(title="Choose a video or audio file", filetypes=MEDIA_TYPES)
+        p = self._pick("Choose a video or audio file", filetypes=MEDIA_TYPES, start=self.settings.last_dir)
         if p:
             self.src.set(p)
+            self.settings.last_dir = str(Path(p).parent)
+            save_settings(self.settings)
 
     def browse_out(self):
-        from tkinter import filedialog
-
-        p = filedialog.askdirectory(title="Where should the tabs go?")
+        p = self._pick("Where should the tabs go?", folder=True, start=self.out.get().strip())
         if p:
             self.out.set(p)
+
+    def _pick(self, title, **kw) -> str:
+        p, hidden = pick(self.root, title, bool(self.hidden.get()), **kw)
+        if hidden != bool(self.hidden.get()):          # changed inside the dialog
+            self.hidden.set(hidden)
+            self.settings.show_hidden = hidden
+            save_settings(self.settings)
+        return p
 
     def get_lilypond(self):
         from tkinter import messagebox
@@ -395,6 +430,11 @@ class App:
     def start(self):
         from tkinter import messagebox
 
+        if self.running:                               # the button says "Cancel" now
+            self.stop.set()
+            self.go.configure(state="disabled", text="Cancelling")
+            self.write("Cancelling: stops as soon as the current step is finished ...\n")
+            return
         src = self.src.get().strip()
         if not src:
             messagebox.showinfo("UkeTabPro", "Choose a file or paste a YouTube link first.")
@@ -410,7 +450,9 @@ class App:
                        repeat_voting=s.repeat_voting, clean_titles=s.clean_titles, percussive=s.percussive, legato=s.legato,
                        lilypond_path=s.lilypond_path or None, title=self.title.get().strip() or None,
                        tempo_hint=self._tempo_hint())
-        self.go.configure(state="disabled")
+        self.running = True
+        self.stop.clear()
+        self.go.configure(text="Cancel")
         self.open_btn.configure(state="disabled")
         self.progress["value"] = 0
         self.write(f"\n=== {src}\n")
@@ -427,10 +469,18 @@ class App:
     def worker(self, src, out, opts):
         from .pipeline import transcribe
 
+        def say(kind):
+            def put(value):
+                if self.stop.is_set():
+                    raise Cancelled
+                self.msgs.put((kind, value))
+            return put
+
         try:
-            res = transcribe(src, out, opts, log=lambda m: self.msgs.put(("log", m)),
-                             progress=lambda f: self.msgs.put(("progress", f)))
+            res = transcribe(src, out, opts, log=say("log"), progress=say("progress"))
             self.msgs.put(("done", res))
+        except Cancelled:
+            self.msgs.put(("cancelled", None))
         except Exception as exc:  # noqa: BLE001 - shown to the user
             self.msgs.put(("error", f"{exc}\n\n{traceback.format_exc(limit=3)}"))
 
@@ -446,7 +496,7 @@ class App:
                     self.progress["value"] = val
                 elif kind == "done":
                     self.result = val
-                    self.go.configure(state="normal")
+                    self._finished()
                     self.open_btn.configure(state="normal")
                     for w in val.warnings:
                         self.write(f"Note: {w}\n")
@@ -457,13 +507,39 @@ class App:
                 elif kind == "lily_fail":
                     self.lily_btn.configure(state="normal")
                     self.write(f"LilyPond install failed: {val}\nInstall it from lilypond.org instead.\n")
+                elif kind == "cancelled":
+                    self._finished()
+                    self.progress["value"] = 0
+                    if self.result:                    # the tab made before is still there
+                        self.open_btn.configure(state="normal")
+                    self.write("Cancelled.\n")
                 elif kind == "error":
-                    self.go.configure(state="normal")
+                    self._finished()
                     self.write(f"Error: {val}\n")
                     messagebox.showerror("UkeTabPro", str(val).split("\n\n")[0])
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
+
+    def close(self):
+        """The window is closed: keep the choices for the next start."""
+        try:
+            self._store_settings()
+        except Exception:  # noqa: BLE001 - e.g. a read-only settings folder must not keep the window open
+            pass
+        self.root.destroy()
+
+    def _finished(self):
+        self.running = False
+        self.go.configure(state="normal")
+        self._mode_changed()                           # the button's own text again
+
+    def open_folder(self):
+        p = Path(self.out.get().strip() or Path.home() / "UkeTabs").expanduser()
+        if p.is_dir():
+            open_path(p)
+        else:
+            self.write(f"The folder {p} does not exist yet; it is made with the first tab.\n")
 
     def open_result(self):
         if not self.result:

@@ -106,3 +106,10 @@ def test_defaults_and_command_line():
     a = build_parser().parse_args(["tab", "x.mp3", "--no-hand-planning", "--no-free-hand", "--no-easy-position",
                                    "--no-low-bass", "--no-split-repeats"])
     assert a.no_hand_planning and a.no_free_hand and a.no_easy_position and a.no_low_bass and a.no_split_repeats
+
+
+def test_single_notes_have_no_strum_or_roll_mark():
+    tune = {g: (77 if g % 4 == 0 else 68, g + 1) for g in range(0, 32, 2)}
+    ev = arrange_fingerstyle(tune, ["Db"] * 32, 4, 110, UKE, textures=["strum"] * 2 + ["pick"] * 2,
+                             extras=ArrangeExtras(difficulty="advanced"))
+    assert not [g for g, e in ev.items() if len(e.notes) == 1 and not e.perc and (e.strum or e.roll)]

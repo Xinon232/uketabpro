@@ -62,6 +62,13 @@ The window shows only the main choices: *Ukulele recording* or *Any music*, the 
 difficulty. Everything else (arrangement style, beats per bar, note sensitivity, title, tempo, the clean-up
 switches and the Any music extras) is in **Settings...**, in three tabs, with **Reset to defaults**.
 
+While a song is being worked on, the button says **Cancel**; it stops after the current step. **Open folder** shows
+the folder with your tabs.
+
+**Settings... > General > Show hidden files when browsing** (off by default) also lists hidden files and folders in
+the file windows. On Linux the file window has the same switch. On Windows, *off* means "as set in Windows
+Explorer". On macOS the system decides: press Cmd+Shift+. in the file window.
+
 **What is in the recording?** (always starts at *Ukulele recording*)
 
 | Choice | What you get |

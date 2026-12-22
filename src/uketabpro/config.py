@@ -40,6 +40,8 @@ class Settings:
     easy_position: bool = True
     low_bass: bool = True
     split_repeats: bool = True
+    show_hidden: bool = False       # hidden files and folders in the Browse / Choose windows
+    last_dir: str = ""              # where the last recording was picked
     output_dir: str = ""
     lilypond_path: str = ""
 
